@@ -15,6 +15,11 @@ struct HTTPRangeWorkItem: Sendable, Equatable {
 actor HTTPRangeWorkQueue {
     private var pending: [HTTPRangeWorkItem]
     private var inFlight: Set<Int> = []
+    private var active: [UUID: HTTPRangeLease] = [:]
+    private var help: HTTPRangeHelp?
+    private var helping: UUID?
+    private var stopped = false
+    private var workWaiters: [(UUID, CheckedContinuation<HTTPRangeWork?, Never>)] = []
 
     init(parts: [DownloadPart]) {
         pending = parts.compactMap { part in
@@ -53,12 +58,94 @@ actor HTTPRangeWorkQueue {
     }
 
     func isDrained() -> Bool {
-        pending.isEmpty && inFlight.isEmpty
+        pending.isEmpty && inFlight.isEmpty && helping == nil
     }
 
     func release(_ item: HTTPRangeWorkItem) {
         guard inFlight.remove(item.partID) != nil else { return }
         pending.append(item)
+    }
+
+    func nextWork() async -> HTTPRangeWork? {
+        if stopped || Task.isCancelled { return nil }
+        if let work = takeWork() { return work }
+        if isDrained() { return nil }
+        let id = UUID()
+        return await withTaskCancellationHandler(operation: {
+            await withCheckedContinuation { continuation in
+                if stopped || Task.isCancelled || isDrained() { continuation.resume(returning: nil) }
+                else { workWaiters.append((id, continuation)) }
+            }
+        }, onCancel: { Task { await self.cancelWorkWaiter(id) } })
+    }
+
+    private func takeWork() -> HTTPRangeWork? {
+        if let item = claim() { return .pending(item) }
+        if let help, helping == nil {
+            self.help = nil
+            helping = help.id
+            return .help(help)
+        }
+        return nil
+    }
+
+    func offerHelp(_ proposed: HTTPRangeHelp) {
+        guard !stopped, pending.isEmpty, help == nil, helping == nil else { return }
+        help = proposed
+        wakeWorkWaiters()
+    }
+
+    func finishHelp(_ id: UUID) {
+        if helping == id { helping = nil }
+        wakeWorkWaiters()
+    }
+
+    func returnWork(_ work: HTTPRangeWork) {
+        switch work {
+        case .pending(let item): release(item)
+        case .help(let proposed):
+            if helping == proposed.id { helping = nil; help = nil }
+        }
+        wakeWorkWaiters()
+    }
+
+    func started(_ lease: HTTPRangeLease) { active[lease.id] = lease }
+
+    func finished(_ lease: HTTPRangeLease, remaining: HTTPRangeWorkItem? = nil) {
+        guard active.removeValue(forKey: lease.id) != nil else { return }
+        inFlight.remove(lease.item.partID)
+        if let remaining { pending.append(remaining) }
+        wakeWorkWaiters()
+    }
+
+    func activateChild(_ item: HTTPRangeWorkItem) {
+        inFlight.insert(item.partID)
+    }
+
+    func hasAvailableHelp() -> Bool { help != nil || helping != nil }
+
+    func stopWork() {
+        stopped = true
+        help = nil
+        let waiters = workWaiters
+        workWaiters.removeAll()
+        waiters.forEach { $0.1.resume(returning: nil) }
+    }
+
+    private func wakeWorkWaiters() {
+        var remaining: [(UUID, CheckedContinuation<HTTPRangeWork?, Never>)] = []
+        for waiter in workWaiters {
+            if stopped { waiter.1.resume(returning: nil) }
+            else if let work = takeWork() { waiter.1.resume(returning: work) }
+            else if isDrained() { waiter.1.resume(returning: nil) }
+            else { remaining.append(waiter) }
+        }
+        workWaiters = remaining
+    }
+
+    private func cancelWorkWaiter(_ id: UUID) {
+        guard let index = workWaiters.firstIndex(where: { $0.0 == id }) else { return }
+        workWaiters.remove(at: index).1.resume(returning: nil)
     }
 
 }
@@ -106,6 +193,8 @@ actor HTTPRangeConcurrencyController {
     private var cooldownUntil = ContinuousClock.now
     private var stopped = false
     private var waiters: [Waiter] = []
+    private var windowCount = 0
+    private var windowFeedback = false
 
     init(
         maximum: Int,
@@ -160,6 +249,7 @@ actor HTTPRangeConcurrencyController {
         remainingWork: Int
     ) -> HTTPRangeConcurrencyUpdate? {
         guard !stopped,
+              !windowFeedback,
               workerIndex >= 0,
               workerIndex < activeLimit,
               bytes > 0,
@@ -307,6 +397,65 @@ actor HTTPRangeConcurrencyController {
 
     func currentLimit() -> Int {
         activeLimit
+    }
+
+    /// Window feedback is used by dynamic ranges. Small completed tails do not
+    /// establish a bandwidth/latency baseline for an entire concurrency stage.
+    func reportWindow(goodput: Double, setupNanoseconds: Double, activeRequests: Int,
+                      canAddWork: Bool, valid: Bool, learn: Bool = true) -> HTTPRangeConcurrencyUpdate? {
+        guard !stopped, valid, goodput > 0, activeRequests == activeLimit else {
+            windowCount = 0
+            return nil
+        }
+        if !learn {
+            // Tail assistance may need another worker, but its partial stage
+            // must not replace the host's steady-state bandwidth profile.
+            // This is an idle worker helping a cost-checked tail, not a new
+            // steady-state throughput probe. A rejected earlier stage must
+            // not strand it for the entire throughput-probe cooldown.
+            guard canAddWork, activeLimit < maximum else { return nil }
+            let previous = activeLimit
+            activeLimit = nextLevel(after: activeLimit)
+            resumeAvailableWaiters()
+            return .init(previousLimit: previous, currentLimit: activeLimit, stableLimit: stableLimit,
+                measuredGoodputBytesPerSecond: goodput, reason: .increased)
+        }
+        windowFeedback = true
+        windowCount += 1
+        guard windowCount >= 2 else { return nil }
+        windowCount = 0
+        let previous = activeLimit
+        var reason = HTTPRangeConcurrencyUpdate.Reason.increased
+        if let baseline = stableGoodput, activeLimit != stableLimit {
+            if goodput < baseline * 1.1 || exceedsLatencyBudget(setupNanoseconds) {
+                activeLimit = stableLimit
+                cooldownUntil = ContinuousClock.now + .seconds(10)
+                reason = .insufficientGain
+            } else {
+                stableLimit = activeLimit
+                stableGoodput = goodput
+                stableLatencyNanoseconds = setupNanoseconds
+            }
+        } else {
+            if let baseline = stableGoodput, goodput < baseline * 0.9, activeLimit > 1 {
+                activeLimit = previousLevel(before: activeLimit)
+                stableLimit = activeLimit
+                stableGoodput = nil
+                cooldownUntil = ContinuousClock.now + .seconds(10)
+                reason = .degraded
+            } else {
+                stableGoodput = stableGoodput.map { ($0 + goodput) / 2 } ?? goodput
+                stableLatencyNanoseconds = setupNanoseconds
+            }
+        }
+        if reason == .increased, canAddWork, activeLimit == stableLimit,
+           activeLimit < maximum, ContinuousClock.now >= cooldownUntil {
+            activeLimit = nextLevel(after: activeLimit)
+        }
+        if activeLimit > previous { resumeAvailableWaiters() }
+        guard activeLimit != previous else { return nil }
+        return .init(previousLimit: previous, currentLimit: activeLimit, stableLimit: stableLimit,
+                     measuredGoodputBytesPerSecond: goodput, reason: reason)
     }
 
     func observation() -> HTTPRangeConcurrencyObservation {

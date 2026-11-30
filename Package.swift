@@ -46,8 +46,7 @@ let package = Package(
         .library(name: "CoolDownloadIntegration", targets: ["CoolDownloadIntegration"]),
         .executable(name: "CoolDownloadManager", targets: ["CoolDownloadManager"]),
         .executable(name: "CoolDownloadManagerNativeMessagingHost", targets: ["CoolDownloadManagerNativeMessagingHost"]),
-        .executable(name: "CoolDownloadManagerCLI", targets: ["CoolDownloadManagerCLI"]),
-        .executable(name: "CoolDownloadBenchmark", targets: ["CoolDownloadBenchmark"])
+        .executable(name: "CoolDownloadManagerCLI", targets: ["CoolDownloadManagerCLI"])
     ],
     dependencies: [
         .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.9.6")
@@ -83,11 +82,6 @@ let package = Package(
             dependencies: ["CoolDownloadCore", "CoolDownloadIntegration", "CoolFileActions"],
             path: "Sources/CoolDownloadManagerCLI"
         ),
-        .executableTarget(
-            name: "CoolDownloadBenchmark",
-            dependencies: ["CoolDownloadCore"],
-            path: "Benchmarks/CoolDownloadBenchmark"
-        ),
         .testTarget(
             name: "CoolDownloadCoreTests",
             dependencies: ["CoolDownloadCore"],
@@ -112,3 +106,16 @@ let package = Package(
     ],
     swiftLanguageModes: [.v6]
 )
+
+// Benchmarks are local-only, so a fresh checkout must not require their sources.
+let benchmarkDirectory = URL(fileURLWithPath: #filePath)
+    .deletingLastPathComponent()
+    .appendingPathComponent("Benchmarks/CoolDownloadBenchmark")
+if FileManager.default.fileExists(atPath: benchmarkDirectory.appendingPathComponent("main.swift").path) {
+    package.products.append(.executable(name: "CoolDownloadBenchmark", targets: ["CoolDownloadBenchmark"]))
+    package.targets.append(.executableTarget(
+        name: "CoolDownloadBenchmark",
+        dependencies: ["CoolDownloadCore"],
+        path: "Benchmarks/CoolDownloadBenchmark"
+    ))
+}

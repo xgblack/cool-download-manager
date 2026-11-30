@@ -32,7 +32,7 @@ Motrix 和 aria2 的源码快照分别见：
 ### 1.2 证据强度
 
 - **源码证据**：用于还原调用链、状态机、配置边界和资源管理。
-- **本机可控 HTTP 源基准**：仓库内 `CoolDownloadBenchmark` 使用生产 `DownloadService`、流式回环 HTTP/1.1 Range 源和独立子进程运行矩阵，校验输出内容并采集 goodput、TTFB、响应 p95、失败响应、重试、CPU、RSS、FD、checkpoint、协商协议和实际服务端并发。正式报告通常为 1 次 warmup 加 3 次测量；进程恢复报告是单次生命周期正确性检查。
+- **本机可控 HTTP 源基准**：本地可选工具 `CoolDownloadBenchmark` 使用生产 `DownloadService`、流式回环 HTTP/1.1 Range 源和独立子进程运行矩阵，校验输出内容并采集 goodput、TTFB、响应 p95、失败响应、重试、CPU、RSS、FD、checkpoint、协商协议和实际服务端并发。工具和原始报告位于不纳入版本控制的 `Benchmarks/`。正式报告通常为 1 次 warmup 加 3 次测量；进程恢复报告是单次生命周期正确性检查。
 - **外部源基准**：同一工具支持 `--url`、可选 `--proxy-url`、挂载点 `--downloads-root` 和 SHA-256 校验；本轮使用 Cachefly（HTTP/2）和 OVH（HTTP/1.1）100 MiB 文件，并对 OVH 经过本机代理复测。报告只保留协议/主机摘要，不写入完整 URL、查询参数、凭据或本机路径。HTTP/2 是否出现以 URLSession 任务指标为准，而不是由连接数推断。
 - **证据边界**：系统 APFS 和外置 USB APFS SSD 已完成重复 A/B；USB HDD 与 NAS/NFS 目标目录在当前测试用户下不可写，因此明确记为“无法验证”。公网样本只有两个端点和一个本地代理路径，不能代表所有区域、供应商或生产代理。`responseP95Milliseconds` 是请求完整响应时长的 p95，不等同于网络 RTT；设备物理落盘量也未由内核进程写入计数代替。
 
@@ -121,14 +121,14 @@ throughput(n) ≈ min(B, n × C) - connection_and_scheduling_overhead
 
 ### 4.1 条件、口径与报告索引
 
-- 正式报告位于 [Benchmarks/results/2026-08-29/](../Benchmarks/results/2026-08-29/)。普通矩阵为 schema 4，进程中止/恢复为 schema 1；每个普通矩阵均为 1 次 warmup 加 3 次测量，测量在独立子进程中完成。
+- 正式报告保留于本地 `Benchmarks/results/2026-08-29/`，不随仓库分发。普通矩阵为 schema 4，进程中止/恢复为 schema 1；每个普通矩阵均为 1 次 warmup 加 3 次测量，测量在独立子进程中完成。以下为该目录下的报告文件名。
 - 机器和系统由报告记录为 arm64、14 个逻辑处理器、macOS Version 27.0 (Build 26A5421a)。本机夹具是并发发送队列的流式 HTTP/1.1 Range 服务，输出按确定性内容或外部 SHA-256/长度校验；表中 goodput 是下载字节除以完整运行墙钟时间。
 - 下表使用同一报告内 3 次测量的中位数；MiB/s 保留两位小数，资源数值用于显示量级而非跨机器预算。responseP95Milliseconds 是完整 HTTP 请求从开始到结束的 p95，包含传输时间，不是 RTT。kernelAccountedWriteBytes 是进程被内核记账的写入增量，不是设备物理落盘量。
-- 主矩阵和尺度：[system-apfs-256m-final.json](../Benchmarks/results/2026-08-29/system-apfs-256m-final.json)、[system-apfs-4gib.json](../Benchmarks/results/2026-08-29/system-apfs-4gib.json)、[system-apfs-1mib.json](../Benchmarks/results/2026-08-29/system-apfs-1mib.json)。
-- 受限与预算：[system-apfs-64m-per-connection-4mibps.json](../Benchmarks/results/2026-08-29/system-apfs-64m-per-connection-4mibps.json)、[system-apfs-64m-global-16mibps.json](../Benchmarks/results/2026-08-29/system-apfs-64m-global-16mibps.json)、[system-apfs-256m-four-tasks-global8.json](../Benchmarks/results/2026-08-29/system-apfs-256m-four-tasks-global8.json)、[system-apfs-256m-four-tasks-global16.json](../Benchmarks/results/2026-08-29/system-apfs-256m-four-tasks-global16.json)。
-- 阈值与延迟：[system-apfs-256m-minpart-16-c8-limited.json](../Benchmarks/results/2026-08-29/system-apfs-256m-minpart-16-c8-limited.json)、[system-apfs-256m-minpart-32-c8-limited.json](../Benchmarks/results/2026-08-29/system-apfs-256m-minpart-32-c8-limited.json)、[system-apfs-64m-ttfb-200ms.json](../Benchmarks/results/2026-08-29/system-apfs-64m-ttfb-200ms.json)。
-- 存储与故障：[usb-ssd-apfs-256m-final.json](../Benchmarks/results/2026-08-29/usb-ssd-apfs-256m-final.json)、[system-apfs-256m-four-tasks.json](../Benchmarks/results/2026-08-29/system-apfs-256m-four-tasks.json)、[system-apfs-64m-four-task-retry-pressure.json](../Benchmarks/results/2026-08-29/system-apfs-64m-four-task-retry-pressure.json)、[system-apfs-256m-process-recovery.json](../Benchmarks/results/2026-08-29/system-apfs-256m-process-recovery.json)。
-- 公网与协议：[public-cachefly-100m-http2.json](../Benchmarks/results/2026-08-29/public-cachefly-100m-http2.json)、[public-ovh-100m-direct.json](../Benchmarks/results/2026-08-29/public-ovh-100m-direct.json)、[public-ovh-100m-local-proxy.json](../Benchmarks/results/2026-08-29/public-ovh-100m-local-proxy.json)。
+- 主矩阵和尺度：`system-apfs-256m-final.json`、`system-apfs-4gib.json`、`system-apfs-1mib.json`。
+- 受限与预算：`system-apfs-64m-per-connection-4mibps.json`、`system-apfs-64m-global-16mibps.json`、`system-apfs-256m-four-tasks-global8.json`、`system-apfs-256m-four-tasks-global16.json`。
+- 阈值与延迟：`system-apfs-256m-minpart-16-c8-limited.json`、`system-apfs-256m-minpart-32-c8-limited.json`、`system-apfs-64m-ttfb-200ms.json`。
+- 存储与故障：`usb-ssd-apfs-256m-final.json`、`system-apfs-256m-four-tasks.json`、`system-apfs-64m-four-task-retry-pressure.json`、`system-apfs-256m-process-recovery.json`。
+- 公网与协议：`public-cachefly-100m-http2.json`、`public-ovh-100m-direct.json`、`public-ovh-100m-local-proxy.json`。
 
 ### 4.2 系统 APFS：并发增加没有稳定收益
 

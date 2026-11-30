@@ -136,7 +136,7 @@ Range 请求使用明确的文件偏移直接写入同一个临时文件，不�
 
 ### 基准结论
 
-仓库内的 `CoolDownloadBenchmark` 直接调用生产下载核心，在独立子进程中运行可控 HTTP/1.1 Range 服务或外部 HTTP(S) 地址，并校验最终文件。正式矩阵覆盖系统 APFS、外置 USB APFS SSD、HTTP/1.1、HTTP/2、直连、代理、低文件描述符、503 重试、总带宽限制和进程中止恢复。
+本地基准工具 `CoolDownloadBenchmark` 直接调用生产下载核心，在独立子进程中运行可控 HTTP/1.1 Range 服务或外部 HTTP(S) 地址，并校验最终文件。`Benchmarks/` 的源码、说明和报告仅保留在本地，不纳入版本控制。正式矩阵覆盖系统 APFS、外置 USB APFS SSD、HTTP/1.1、HTTP/2、直连、代理、低文件描述符、503 重试、总带宽限制和进程中止恢复。
 
 | 场景 | 测量结果 | 结论 |
 | --- | --- | --- |
@@ -146,7 +146,7 @@ Range 请求使用明确的文件偏移直接写入同一个临时文件，不�
 | 16 MiB 与 32 MiB 最小工作块 | 相同受限负载下为 `11.94` 与 `7.45 MiB/s` | 当前保留 16 MiB 阈值 |
 | 4 个任务共享 8 与 16 个 Range 许可 | 中位吞吐差约 `1.8%`，16 个许可使用更多服务端并发与文件描述符 | 16 是跨任务安全上限和余量，不是目标并发 |
 
-这些结果只代表报告记录的机器、存储和网络条件，不代表所有服务器都能达到同样速度。USB HDD 与 NAS/NFS 尚无可写测试环境，因此没有用 APFS 数据代替这两类结论。完整方法、原始数据和限制见[下载核心性能评估](docs/download-core-performance-evaluation.md)与[基准工具说明](Benchmarks/README.md)。
+这些结果只代表报告记录的机器、存储和网络条件，不代表所有服务器都能达到同样速度。USB HDD 与 NAS/NFS 尚无可写测试环境，因此没有用 APFS 数据代替这两类结论。方法和限制见[下载核心性能评估](docs/download-core-performance-evaluation.md)，本地工具说明和原始数据位于 `Benchmarks/`。
 
 ## 快速开始
 
@@ -227,7 +227,7 @@ flowchart LR
 | `CoolDownloadManagerNativeMessagingHost` | 浏览器标准输入输出与主应用私有 Socket 之间的轻量转发 |
 | `CoolDownloadManagerCLI` | 下载请求转发及经系统授权的一次性应用安装命令 |
 | `CoolFileActions` | 主应用与一次性安装命令共用的应用校验、同卷替换、回滚及字体注册 |
-| `CoolDownloadBenchmark` | 使用生产下载核心执行可重复性能矩阵并输出结构化报告 |
+| `CoolDownloadBenchmark`（本地可选） | 使用生产下载核心执行可重复性能矩阵并输出结构化报告 |
 
 主应用是下载状态的唯一写入者。浏览器宿主和命令行客户端不包含下载逻辑，下载请求只转交给正在运行的主应用。CLI 的私有应用安装命令仅在系统管理员授权后运行，安装目标限定为 `/Applications`，不接触下载元数据或运行中的下载。
 
@@ -242,7 +242,7 @@ swift test --filter CoolDownloadIntegrationTests --disable-sandbox
 swift build --disable-sandbox
 ```
 
-运行本机 Range 性能矩阵：
+本地存在 `Benchmarks/CoolDownloadBenchmark/main.swift` 时，SwiftPM 会自动注册基准目标；全新检出不包含该工具，也不影响常规构建、测试与打包。运行本机 Range 性能矩阵：
 
 ```sh
 swift run --disable-sandbox CoolDownloadBenchmark \
@@ -254,7 +254,7 @@ swift run --disable-sandbox CoolDownloadBenchmark \
   --output /tmp/cooldm-benchmark.json
 ```
 
-基准进度写入标准错误，带版本号的 JSON 报告写入指定文件；每次测量都会校验完成文件。更多受限源、代理、外部存储、低 FD、重试压力和进程恢复参数见 [Benchmarks/README.md](Benchmarks/README.md)。
+基准进度写入标准错误，带版本号的 JSON 报告写入指定文件；每次测量都会校验完成文件。更多受限源、代理、外部存储、低 FD、重试压力和进程恢复参数见本地 `Benchmarks/README.md`。
 
 ## 打包 macOS 应用
 
@@ -280,7 +280,7 @@ SPARKLE_ED25519_PRIVATE_KEY="$PRIVATE_KEY_SECRET" \
 
 - [下载调度概念与处理流程](docs/download-scheduling-concepts.md)：解释任务并发、连接上限、工作块和大小文件决策。
 - [下载核心性能评估](docs/download-core-performance-evaluation.md)：记录性能假设、实现依据、完整矩阵和证据边界。
-- [性能基准工具](Benchmarks/README.md)：说明本机夹具、外部源、代理、存储和恢复测试参数。
+- 本地 `Benchmarks/README.md`：说明本机夹具、外部源、代理、存储和恢复测试参数，不随仓库分发。
 - [macOS 开发与打包](macos/README.md)：记录 Scheme、应用包、DMG 与浏览器集成细节。
 - [macOS 发布与更新](docs/macos-release.md)：记录 Sparkle 2、版本管理、Ed25519 密钥、GitHub Release 和 CI 发布流程。
 - [本机 HTTP 接口](REST-API.yml)：OpenAPI 3.0 接口定义。

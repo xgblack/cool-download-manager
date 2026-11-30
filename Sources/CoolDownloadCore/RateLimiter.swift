@@ -59,4 +59,9 @@ public actor DownloadRateLimiter {
             try await Task.sleep(nanoseconds: nanoseconds)
         }
     }
+
+    func isLimited() async -> Bool {
+        if bytesPerSecond > 0 { return true }
+        return await parent?.isLimited() ?? false
+    }
 }

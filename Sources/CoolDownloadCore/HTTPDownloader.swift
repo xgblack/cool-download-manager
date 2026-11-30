@@ -77,6 +77,7 @@ public struct HTTPTransportResponse: Sendable {
     /// response is returned and is therefore intentionally reference-backed.
     public let networkMetrics: HTTPTransportResponseMetrics
     private let cancelBodyHandler: @Sendable () -> Void
+    private let waitForCompletionHandler: @Sendable () async -> Void
 
     public init(
         statusCode: Int,
@@ -84,7 +85,8 @@ public struct HTTPTransportResponse: Sendable {
         body: AsyncThrowingStream<Data, Error>,
         effectiveRequest: URLRequest? = nil,
         networkMetrics: HTTPTransportResponseMetrics = HTTPTransportResponseMetrics(),
-        cancelBody: @escaping @Sendable () -> Void = {}
+        cancelBody: @escaping @Sendable () -> Void = {},
+        waitForCompletion: @escaping @Sendable () async -> Void = {}
     ) {
         self.statusCode = statusCode
         self.headers = headers
@@ -92,6 +94,7 @@ public struct HTTPTransportResponse: Sendable {
         self.effectiveRequest = effectiveRequest
         self.networkMetrics = networkMetrics
         self.cancelBodyHandler = cancelBody
+        self.waitForCompletionHandler = waitForCompletion
     }
 
     public func header(_ name: String) -> String? {
@@ -101,10 +104,58 @@ public struct HTTPTransportResponse: Sendable {
     public func cancelBody() {
         cancelBodyHandler()
     }
+
+    func finishBody() async {
+        cancelBody()
+        await waitForCompletionHandler()
+    }
 }
 
 public protocol HTTPTransport: Sendable {
     func response(for request: URLRequest) async throws -> HTTPTransportResponse
+    func prepareResponse() async throws -> HTTPPreparedResponse
+}
+
+public extension HTTPTransport {
+    func prepareResponse() async throws -> HTTPPreparedResponse {
+        HTTPPreparedResponse(start: { try await self.response(for: $0) }, release: {})
+    }
+}
+
+/// Reserves transport admission before a split shortens its parent's range.
+/// Starting transfers that reservation to the response's existing lifecycle.
+public final class HTTPPreparedResponse: @unchecked Sendable {
+    private let lock = NSLock()
+    private var starter: (@Sendable (URLRequest) async throws -> HTTPTransportResponse)?
+    private var releaser: (@Sendable () async -> Void)?
+
+    init(start: @escaping @Sendable (URLRequest) async throws -> HTTPTransportResponse,
+         release: @escaping @Sendable () async -> Void) {
+        starter = start
+        releaser = release
+    }
+
+    func start(_ request: URLRequest) async throws -> HTTPTransportResponse {
+        try Task.checkCancellation()
+        let action = lock.withLock { () -> (@Sendable (URLRequest) async throws -> HTTPTransportResponse)? in
+            let action = starter
+            starter = nil
+            releaser = nil
+            return action
+        }
+        guard let action else { throw CancellationError() }
+        return try await action(request)
+    }
+
+    func cancel() async {
+        let action = lock.withLock { () -> (@Sendable () async -> Void)? in
+            starter = nil
+            let action = releaser
+            releaser = nil
+            return action
+        }
+        await action?()
+    }
 }
 
 /// Reports the lifetime of one active HTTP data request. The callback runs
@@ -146,6 +197,10 @@ public final class HTTPDownloader: @unchecked Sendable {
             networkConfiguration: networkConfiguration
         )
         self.defaultMetrics = metrics
+    }
+
+    func prepareRangeResponse() async throws -> HTTPPreparedResponse {
+        try await transport.prepareResponse()
     }
 
     public init(
@@ -426,6 +481,64 @@ public final class HTTPDownloader: @unchecked Sendable {
         fileDescriptorBudget: HTTPFileDescriptorBudget? = nil,
         activity: HTTPRequestActivityHandler? = nil
     ) async throws -> HTTPDownloadResult {
+        try await downloadRangeImpl(source: source, start: start, end: end, writer: writer,
+            expectedETag: expectedETag, expectedLastModified: expectedLastModified,
+            progress: progress, rateLimiter: rateLimiter, metrics: metrics, downloadID: downloadID,
+            fileDescriptorBudget: fileDescriptorBudget, activity: activity, lease: nil, prepared: nil)
+    }
+
+    func downloadManagedRange(
+        source: DownloadSource, lease: HTTPRangeLease, writer: PartFileWriter,
+        prepared: HTTPPreparedResponse, expectedETag: String?, expectedLastModified: String?,
+        progress: @escaping @Sendable (Int64) async -> Void,
+        rateLimiter: DownloadRateLimiter?, metrics: any DownloadMetricsSink,
+        downloadID: DownloadID, activity: HTTPRequestActivityHandler?
+    ) async throws -> HTTPManagedRangeResult {
+        // Cancelling this task reaches the transport even while it is waiting
+        // for response headers. The caller's cancellation stays distinct from
+        // the scheduler retiring only this request.
+        let request = Task {
+            try await self.downloadRangeImpl(source: source, start: lease.item.start,
+                end: lease.item.end, writer: writer, expectedETag: expectedETag,
+                expectedLastModified: expectedLastModified, progress: progress,
+                rateLimiter: rateLimiter, metrics: metrics, downloadID: downloadID,
+                fileDescriptorBudget: nil, activity: activity, lease: lease, prepared: prepared)
+        }
+        lease.control.onCancel { request.cancel() }
+        do {
+            let result = try await withTaskCancellationHandler(operation: {
+                try await request.value
+            }, onCancel: { request.cancel() })
+            await writer.waitForRangeSplit(lease.id)
+            let reason = await writer.rangePosition(lease.id)?.reason ?? .complete
+            return .init(result: result, lease: lease, reason: reason)
+        } catch {
+            await writer.waitForRangeSplit(lease.id)
+            if !Task.isCancelled, Self.isPlannedRangeCancellation(error),
+               let position = await writer.rangePosition(lease.id),
+               position.reason == .reassigned || (position.reason == .splitBoundary && position.next > position.end) {
+                let count = position.next - lease.item.start
+                await progress(count)
+                return .init(result: .init(statusCode: 206, startOffset: lease.item.start,
+                    totalBytes: nil, bytesWritten: count, supportsResume: true),
+                    lease: lease, reason: position.reason)
+            }
+            throw error
+        }
+    }
+
+    private static func isPlannedRangeCancellation(_ error: Error) -> Bool {
+        error is CancellationError || (error as? URLError)?.code == .cancelled
+    }
+
+    private func downloadRangeImpl(
+        source: DownloadSource, start: Int64, end: Int64, writer: PartFileWriter,
+        expectedETag: String?, expectedLastModified: String?,
+        progress: (@Sendable (Int64) async -> Void)?, rateLimiter: DownloadRateLimiter?,
+        metrics: (any DownloadMetricsSink)?, downloadID: DownloadID?,
+        fileDescriptorBudget: HTTPFileDescriptorBudget?, activity: HTTPRequestActivityHandler?,
+        lease: HTTPRangeLease?, prepared: HTTPPreparedResponse?
+    ) async throws -> HTTPDownloadResult {
         guard start >= 0, end >= start else {
             throw DownloadCoreError.responseMismatch("请求的字节范围无效")
         }
@@ -452,75 +565,114 @@ public final class HTTPDownloader: @unchecked Sendable {
             downloadID: downloadID
         ) { [self] in
             try await withHTTPRequestActivity(activity) {
-                let response = try await self.transport.response(for: preparedRequest)
-            tracker?.markResponse(response)
-            defer { response.cancelBody() }
-            guard response.statusCode == 206 else {
-                if response.statusCode == 200 {
-                    throw DownloadCoreError.resumeNotSupported
-                }
-                throw DownloadCoreError.httpStatus(response.statusCode)
-            }
-            try self.validateValidators(
-                response,
-                expectedETag: expectedETag,
-                expectedLastModified: expectedLastModified
-            )
-            guard let contentRange = response.header("Content-Range"),
-                  let parsedRange = Self.parseContentRange(contentRange),
-                  parsedRange.start == start,
-                  parsedRange.end == end else {
-                throw DownloadCoreError.responseMismatch(
-                    "Content-Range 与请求的 bytes=\(start)-\(end) 不匹配"
-                )
-            }
-            let expectedBodyLength = end - start + 1
-            let responseContentLength = try Self.validatedContentLength(response.header("Content-Length"))
-            if let contentLength = responseContentLength,
-               contentLength != expectedBodyLength {
-                throw DownloadCoreError.responseMismatch("Content-Length 与请求的范围不匹配")
-            }
-            if let total = parsedRange.total, total < end + 1 {
-                throw DownloadCoreError.responseMismatch("Content-Range 总大小小于请求的范围")
-            }
+                lease?.control.start()
+                let response: HTTPTransportResponse
+                if let prepared { response = try await prepared.start(preparedRequest) }
+                else { response = try await self.transport.response(for: preparedRequest) }
+                lease?.control.response()
+                return try await self.withRangeResponseCleanup(response, managed: lease != nil) {
+                    tracker?.markResponse(response)
+                    defer { response.cancelBody() }
+                    guard response.statusCode == 206 else {
+                        if response.statusCode == 200 {
+                            throw DownloadCoreError.resumeNotSupported
+                        }
+                        throw DownloadCoreError.httpStatus(response.statusCode)
+                    }
+                    try self.validateValidators(
+                        response,
+                        expectedETag: expectedETag,
+                        expectedLastModified: expectedLastModified
+                    )
+                    guard let contentRange = response.header("Content-Range"),
+                          let parsedRange = Self.parseContentRange(contentRange),
+                          parsedRange.start == start,
+                          parsedRange.end == end else {
+                        throw DownloadCoreError.responseMismatch(
+                            "Content-Range 与请求的 bytes=\(start)-\(end) 不匹配"
+                        )
+                    }
+                    let expectedBodyLength = end - start + 1
+                    let responseContentLength = try Self.validatedContentLength(response.header("Content-Length"))
+                    if let contentLength = responseContentLength,
+                       contentLength != expectedBodyLength {
+                        throw DownloadCoreError.responseMismatch("Content-Length 与请求的范围不匹配")
+                    }
+                    if let total = parsedRange.total, total < end + 1 {
+                        throw DownloadCoreError.responseMismatch("Content-Range 总大小小于请求的范围")
+                    }
 
-            var written: Int64 = 0
-            for try await chunk in response.body {
-                try Task.checkCancellation()
-                if !chunk.isEmpty {
-                    tracker?.markFirstByteIfNeeded()
-                    tracker?.addBytes(Int64(chunk.count))
-                }
-                try await rateLimiter?.consume(chunk.count)
-                let chunkLength = Int64(chunk.count)
-                guard written + chunkLength <= expectedBodyLength else {
-                    throw DownloadCoreError.responseMismatch(
-                        "接收的数据超过请求范围的预期大小 \(expectedBodyLength) 字节"
+                    var written: Int64 = 0
+                    for try await chunk in response.body {
+                        try Task.checkCancellation()
+                        lease?.control.receive(chunk.count)
+                        if !chunk.isEmpty {
+                            tracker?.markFirstByteIfNeeded()
+                            tracker?.addBytes(Int64(chunk.count))
+                        }
+                        let limited = lease != nil ? (await rateLimiter?.isLimited() ?? false) : false
+                        if limited { lease?.control.setPhase(.limited) }
+                        try await rateLimiter?.consume(chunk.count)
+                        lease?.control.setPhase(.writing)
+                        let chunkLength = Int64(chunk.count)
+                        guard written + chunkLength <= expectedBodyLength else {
+                            throw DownloadCoreError.responseMismatch(
+                                "接收的数据超过请求范围的预期大小 \(expectedBodyLength) 字节"
+                            )
+                        }
+                        if let lease {
+                            let receipt = try await writer.writeRange(chunk, at: start + written, leaseID: lease.id)
+                            written += Int64(receipt.written)
+                            await progress?(written)
+                            lease.control.setPhase(.receiving)
+                            if receipt.atBoundary {
+                                await writer.waitForRangeSplit(lease.id)
+                                if let position = await writer.rangePosition(lease.id),
+                                   position.reason != .complete { break }
+                            }
+                            continue
+                        }
+                        try await writer.write(chunk, at: start + written)
+                        written += chunkLength
+                        await progress?(written)
+                    }
+                    try Task.checkCancellation()
+                    let position: (next: Int64, end: Int64, reason: HTTPRangeEndReason)? =
+                        if let lease { await writer.rangePosition(lease.id) } else { nil }
+                    let plannedEnd = position.map { $0.reason != .complete && $0.next > $0.end } ?? false
+                    guard written == expectedBodyLength || plannedEnd else {
+                        throw DownloadCoreError.responseMismatch(
+                            "请求范围实际接收 \(written) 字节，应为 \(expectedBodyLength) 字节"
+                        )
+                    }
+                    return HTTPDownloadResult(
+                        statusCode: response.statusCode,
+                        startOffset: start,
+                        totalBytes: parsedRange.total,
+                        bytesWritten: written,
+                        etag: response.header("ETag"),
+                        lastModified: response.header("Last-Modified"),
+                        fileName: DownloadFileNameResolver.fromContentDisposition(
+                            response.header("Content-Disposition")
+                        ),
+                        supportsResume: true
                     )
                 }
-                try await writer.write(chunk, at: start + written)
-                written += chunkLength
-                await progress?(written)
             }
-            try Task.checkCancellation()
-            guard written == expectedBodyLength else {
-                throw DownloadCoreError.responseMismatch(
-                    "请求范围实际接收 \(written) 字节，应为 \(expectedBodyLength) 字节"
-                )
-            }
-            return HTTPDownloadResult(
-                statusCode: response.statusCode,
-                startOffset: start,
-                totalBytes: parsedRange.total,
-                bytesWritten: written,
-                etag: response.header("ETag"),
-                lastModified: response.header("Last-Modified"),
-                fileName: DownloadFileNameResolver.fromContentDisposition(
-                    response.header("Content-Disposition")
-                ),
-                supportsResume: true
-            )
-            }
+        }
+    }
+
+    private func withRangeResponseCleanup<T: Sendable>(
+        _ response: HTTPTransportResponse, managed: Bool,
+        operation: () async throws -> T
+    ) async throws -> T {
+        do {
+            let result = try await operation()
+            if managed { await response.finishBody() }
+            return result
+        } catch {
+            if managed { await response.finishBody() }
+            throw error
         }
     }
 

@@ -29,6 +29,13 @@ public actor DownloadService {
     private let hostPerformanceStore: HostPerformanceStore?
     private let metrics: any DownloadMetricsSink
     private let metricsEnabled: Bool
+    private let rangeStrategy: HTTPRangeStrategy
+    private var rangeRuns: [DownloadID: UUID] = [:]
+    private var rangeRequests: [DownloadID: [Int: UUID]] = [:]
+    private var rangePartHighWater: [DownloadID: Int] = [:]
+    private var rangeRecentRates: [DownloadID: HTTPRangeHelperEstimate] = [:]
+    private var rangeStructuralUpdates: Set<DownloadID> = []
+    private var rangeSaveCostSeconds = 0.01
     private var records: [DownloadID: DownloadRecord] = [:]
     private var tasks: [DownloadID: Task<Void, Never>] = [:]
     private var activeRateLimiters: [DownloadID: DownloadRateLimiter] = [:]
@@ -68,7 +75,8 @@ public actor DownloadService {
         schedulerConfiguration: DownloadSchedulerConfiguration = .init(),
         retryPolicy: DownloadRetryPolicy = .init(),
         metrics: any DownloadMetricsSink = NoopDownloadMetricsSink(),
-        hostPerformanceStore: HostPerformanceStore? = nil
+        hostPerformanceStore: HostPerformanceStore? = nil,
+        rangeStrategy: HTTPRangeStrategy = .splitAndReassign
     ) {
         self.store = store
         self.downloader = downloader
@@ -78,6 +86,7 @@ public actor DownloadService {
         self.retryPolicy = retryPolicy
         self.metrics = metrics
         self.metricsEnabled = metrics.isEnabled
+        self.rangeStrategy = rangeStrategy
         self.rangeConnectionBudget = HTTPRangeConnectionBudget(
             limit: schedulerConfiguration.maxTotalConnections
         )
@@ -1671,7 +1680,7 @@ public actor DownloadService {
         // large set of parked tasks when one task already consumes the budget.
         let workerCount = min(
             max(1, effectiveThreadCount(record)),
-            pendingCount,
+            rangeStrategy == .baseline ? pendingCount : max(1, effectiveThreadCount(record)),
             schedulerConfiguration.maxTotalConnections
         )
         let workQueue = HTTPRangeWorkQueue(parts: parts)
@@ -1698,84 +1707,93 @@ public actor DownloadService {
         let rangeStartedAt = ContinuousClock.now
         do {
             var workerByteCounts: [Int64] = []
-            try await withThrowingTaskGroup(of: HTTPRangeWorkerResult.self) { group in
-                for workerIndex in 0..<workerCount {
-                    group.addTask { [workQueue, concurrencyController] in
-                        var lastResult: HTTPDownloadResult?
-                        var bytesWritten: Int64 = 0
-                        while true {
-                            // Check before waiting as well as after claiming:
-                            // a worker whose stage was reduced can otherwise
-                            // park forever after the final in-flight request
-                            // drains the queue.
-                            if await workQueue.isDrained() {
-                                await concurrencyController.stop()
-                                break
-                            }
-                            guard await concurrencyController.waitForPermit(workerIndex: workerIndex) else {
-                                break
-                            }
-                            guard !Task.isCancelled else { break }
-                            guard let item = await workQueue.claim() else {
+            if rangeStrategy != .baseline {
+                let managedResults = try await runManagedRangeWorkers(id: id, source: source,
+                    writer: writer, queue: workQueue, controller: concurrencyController,
+                    workerCount: workerCount, expectedETag: expectedETag,
+                    expectedLastModified: expectedLastModified, rateLimiter: rateLimiter)
+                results = managedResults.compactMap(\.lastResult)
+                workerByteCounts = managedResults.map(\.bytesWritten)
+            } else {
+                try await withThrowingTaskGroup(of: HTTPRangeWorkerResult.self) { group in
+                    for workerIndex in 0..<workerCount {
+                        group.addTask { [workQueue, concurrencyController] in
+                            var lastResult: HTTPDownloadResult?
+                            var bytesWritten: Int64 = 0
+                            while true {
+                                // Check before waiting as well as after claiming:
+                                // a worker whose stage was reduced can otherwise
+                                // park forever after the final in-flight request
+                                // drains the queue.
                                 if await workQueue.isDrained() {
-                                    // A lower concurrency stage can leave
-                                    // parked workers behind the active limit.
                                     await concurrencyController.stop()
+                                    break
                                 }
-                                break
-                            }
-                            do {
-                                let request = try await self.downloadRangeWithBudget(
-                                    source: source,
-                                    item: item,
-                                    writer: writer,
-                                    expectedETag: expectedETag,
-                                    expectedLastModified: expectedLastModified,
-                                    id: id,
-                                    rateLimiter: rateLimiter
-                                )
-                                await workQueue.complete(partID: item.partID)
-                                let remainingWork = await workQueue.remainingCount()
-                                _ = await concurrencyController.reportCompletion(
-                                    workerIndex: workerIndex,
-                                    bytes: request.result.bytesWritten,
-                                    elapsed: request.elapsed,
-                                    remainingWork: remainingWork
-                                )
-                                bytesWritten += request.result.bytesWritten
-                                lastResult = request.result
-                            } catch {
-                                await workQueue.release(item)
-                                // Cancellation is an expected lifecycle path
-                                // (pause, remove, shutdown, or a sibling
-                                // worker failing). It must not lower the
-                                // controller or count as a host failure.
-                                if !Task.isCancelled, !(error is CancellationError) {
-                                    let statusCode: Int? = {
-                                        guard let error = error as? DownloadCoreError,
-                                              case .httpStatus(let status) = error else {
-                                            return nil
-                                        }
-                                        return status
-                                    }()
-                                    _ = await concurrencyController.reportFailure(
-                                        statusCode: statusCode
+                                guard await concurrencyController.waitForPermit(workerIndex: workerIndex) else {
+                                    break
+                                }
+                                guard !Task.isCancelled else { break }
+                                guard let item = await workQueue.claim() else {
+                                    if await workQueue.isDrained() {
+                                        // A lower concurrency stage can leave
+                                        // parked workers behind the active limit.
+                                        await concurrencyController.stop()
+                                    }
+                                    break
+                                }
+                                do {
+                                    let request = try await self.downloadRangeWithBudget(
+                                        source: source,
+                                        item: item,
+                                        writer: writer,
+                                        expectedETag: expectedETag,
+                                        expectedLastModified: expectedLastModified,
+                                        id: id,
+                                        rateLimiter: rateLimiter
                                     )
+                                    await workQueue.complete(partID: item.partID)
+                                    let remainingWork = await workQueue.remainingCount()
+                                    _ = await concurrencyController.reportCompletion(
+                                        workerIndex: workerIndex,
+                                        bytes: request.result.bytesWritten,
+                                        elapsed: request.elapsed,
+                                        remainingWork: remainingWork
+                                    )
+                                    bytesWritten += request.result.bytesWritten
+                                    lastResult = request.result
+                                } catch {
+                                    await workQueue.release(item)
+                                    // Cancellation is an expected lifecycle path
+                                    // (pause, remove, shutdown, or a sibling
+                                    // worker failing). It must not lower the
+                                    // controller or count as a host failure.
+                                    if !Task.isCancelled, !(error is CancellationError) {
+                                        let statusCode: Int? = {
+                                            guard let error = error as? DownloadCoreError,
+                                                  case .httpStatus(let status) = error else {
+                                                return nil
+                                            }
+                                            return status
+                                        }()
+                                        _ = await concurrencyController.reportFailure(
+                                            statusCode: statusCode
+                                        )
+                                    }
+                                    throw error
                                 }
-                                throw error
                             }
+                            return HTTPRangeWorkerResult(
+                                lastResult: lastResult,
+                                bytesWritten: bytesWritten
+                            )
                         }
-                        return HTTPRangeWorkerResult(
-                            lastResult: lastResult,
-                            bytesWritten: bytesWritten
-                        )
                     }
-                }
-                for try await workerResult in group {
-                    if let result = workerResult.lastResult {
-                        results.append(result)
+                    for try await workerResult in group {
+                        if let result = workerResult.lastResult {
+                            results.append(result)
+                        }
+                        workerByteCounts.append(workerResult.bytesWritten)
                     }
-                    workerByteCounts.append(workerResult.bytesWritten)
                 }
             }
             if let hostKey, let hostPerformanceStore {
@@ -1783,6 +1801,7 @@ public actor DownloadService {
                 // strict concurrency checker can prove there is one writer.
                 let rangeBytesWritten = workerByteCounts.reduce(0, +)
                 await recordHostPerformance(
+                    id: id,
                     store: hostPerformanceStore,
                     key: hostKey,
                     controller: concurrencyController,
@@ -1801,6 +1820,7 @@ public actor DownloadService {
                let hostKey,
                let hostPerformanceStore {
                 await recordHostPerformance(
+                    id: id,
                     store: hostPerformanceStore,
                     key: hostKey,
                     controller: concurrencyController,
@@ -1828,6 +1848,440 @@ public actor DownloadService {
             fileName: metadata.fileName ?? results.compactMap(\.fileName).first,
             supportsResume: true
         )
+    }
+
+    private func observeManagedRanges(
+        id: DownloadID, runID: UUID, writer: PartFileWriter, queue: HTTPRangeWorkQueue,
+        controller: HTTPRangeConcurrencyController, workerCount: Int
+    ) async throws {
+        var sampler = HTTPRangeTelemetrySampler()
+        var observedSetup = 0.0
+        var lastSplit: [Int: UInt64] = [:]
+        var reassignments: [Int: Int] = [:]
+        var noImprovement = 0
+        var pendingImprovement: (partID: Int, previousRate: Double)?
+        let policy = HTTPRangeSplitPolicy()
+        while !Task.isCancelled {
+            try await Task.sleep(for: .seconds(1))
+            if await queue.isDrained() {
+                await queue.stopWork()
+                await controller.stop()
+                return
+            }
+            guard isRangeRunActive(id: id, runID: runID) else {
+                await queue.stopWork()
+                await controller.stop()
+                return
+            }
+            let snapshots = await writer.rangeSnapshots()
+            let now = downloadMetricsNow()
+            sampler.retain(Set(snapshots.map { $0.lease.id }))
+            var measured: [(HTTPRangeSnapshot, Double)] = []
+            var stalled: [HTTPRangeSnapshot] = []
+            var goodput = 0.0
+            for snapshot in snapshots {
+                let observation = sampler.measure(snapshot, at: now,
+                    stallSeconds: max(5, observedSetup * 4))
+                goodput += observation.goodput
+                observedSetup = max(observedSetup, observation.setupSeconds)
+                if observation.stalled { stalled.append(snapshot) }
+                if observation.valid {
+                    measured.append((snapshot, observation.rate))
+                    rangeRecentRates[id]?.record(rate: observation.rate, at: now,
+                                                 helper: snapshot.lease.isHelper)
+                    if let pending = pendingImprovement, pending.partID == snapshot.lease.item.partID {
+                        if observation.rate <= pending.previousRate * 1.2 { noImprovement += 1 }
+                        else { noImprovement = 0 }
+                        pendingImprovement = nil
+                    }
+                }
+            }
+            let helperRate = rangeRecentRates[id]?.estimate(at: now) ?? 0
+            let setupSeconds = observedSetup
+            let canCreate = schedulerConfiguration.dynamicPartCreation && hasHTTPPartCapacity(id: id)
+            let canSplit = canCreate && measured.contains {
+                policy.split(remaining: $0.0.remaining, holderBytesPerSecond: max(1, $0.1),
+                    helperBytesPerSecond: helperRate, setupSeconds: setupSeconds + rangeSaveCostSeconds) != nil
+            }
+            let pending = await queue.pendingCount()
+            var offeredParent: UUID?
+            _ = await controller.reportWindow(goodput: goodput, setupNanoseconds: observedSetup * 1e9,
+                activeRequests: snapshots.count, canAddWork: pending > 0 || canSplit,
+                valid: measured.count == snapshots.count && !snapshots.isEmpty, learn: pending > 0)
+            if canCreate, pending == 0, workerCount > 1, !(await queue.hasAvailableHelp()),
+               let candidate = measured.sorted(by: {
+                   Double($0.0.remaining) / max(1, $0.1) > Double($1.0.remaining) / max(1, $1.1)
+               }).first(where: {
+                   let last = lastSplit[$0.0.lease.item.partID] ?? 0
+                   return now - last >= 2_000_000_000 && policy.split(remaining: $0.0.remaining,
+                       holderBytesPerSecond: max(1, $0.1), helperBytesPerSecond: helperRate,
+                       setupSeconds: setupSeconds + rangeSaveCostSeconds) != nil
+               }) {
+                lastSplit[candidate.0.lease.item.partID] = now
+                await queue.offerHelp(.init(id: UUID(), parentID: candidate.0.lease.id,
+                    holderRate: max(1, candidate.1), helperRate: helperRate,
+                    setupSeconds: setupSeconds, offeredAt: now))
+                offeredParent = candidate.0.lease.id
+            }
+            if schedulerConfiguration.dynamicPartCreation, rangeStrategy == .splitAndReassign,
+               noImprovement < 2, helperRate > 0,
+               let slow = measured.first(where: {
+                   // Give an admitted helper a chance before retiring the
+                   // same parent in this observation window.
+                   $0.0.lease.id != offeredParent
+                       && (reassignments[$0.0.lease.item.partID] ?? 0) < 2
+                       && policy.shouldReassign(remaining: $0.0.remaining, ownBytesPerSecond: $0.1,
+                           bestBytesPerSecond: helperRate, setupSeconds: max(0.1, setupSeconds))
+                       && now - ($0.0.telemetry.firstByte ?? now) >= 3_000_000_000
+               }), await writer.revokeRange(slow.0.lease.id) {
+                reassignments[slow.0.lease.item.partID, default: 0] += 1
+                pendingImprovement = (slow.0.lease.item.partID, slow.1)
+            }
+            // A socket stuck before headers has no usable rate sample. A
+            // bounded restart also covers that case, outside limiter/disk waits.
+            if schedulerConfiguration.dynamicPartCreation, rangeStrategy == .splitAndReassign,
+               noImprovement < 2, let stuck = stalled.first(where: {
+                   $0.remaining > 0 && (reassignments[$0.lease.item.partID] ?? 0) < 2
+               }), await writer.revokeRange(stuck.lease.id) {
+                reassignments[stuck.lease.item.partID, default: 0] += 1
+                pendingImprovement = (stuck.lease.item.partID, helperRate)
+            }
+        }
+        throw CancellationError()
+    }
+
+    private func runManagedRangeWorkers(
+        id: DownloadID, source: DownloadSource, writer: PartFileWriter,
+        queue: HTTPRangeWorkQueue, controller: HTTPRangeConcurrencyController,
+        workerCount: Int, expectedETag: String?, expectedLastModified: String?,
+        rateLimiter: DownloadRateLimiter
+    ) async throws -> [HTTPRangeWorkerResult] {
+        try await writer.beginRangeRun()
+        let runID = UUID()
+        rangeRuns[id] = runID
+        rangeRequests[id] = [:]
+        rangePartHighWater[id] = records[id]?.parts.map(\.id).max() ?? 0
+        rangeRecentRates[id] = HTTPRangeHelperEstimate()
+        defer {
+            if rangeRuns[id] == runID {
+                rangeRuns[id] = nil
+                rangeRequests[id] = nil
+                rangePartHighWater[id] = nil
+                rangeRecentRates[id] = nil
+            }
+        }
+        do {
+            let results = try await withThrowingTaskGroup(of: HTTPRangeWorkerResult?.self) { group in
+                group.addTask { [self] in
+                    do {
+                        try await observeManagedRanges(id: id, runID: runID, writer: writer,
+                            queue: queue, controller: controller, workerCount: workerCount)
+                    } catch is CancellationError { }
+                    return nil
+                }
+                for workerIndex in 0..<workerCount {
+                    group.addTask { [self] in
+                        var result: HTTPDownloadResult?
+                        var bytes: Int64 = 0
+                        while !Task.isCancelled {
+                            if await queue.isDrained() {
+                                await controller.stop()
+                                break
+                            }
+                            guard await controller.waitForPermit(workerIndex: workerIndex),
+                                  let work = await queue.nextWork() else { break }
+                            // A queued worker may have waited through a stage
+                            // reduction. Return the claim before parking again.
+                            if workerIndex >= (await controller.currentLimit()) {
+                                await queue.returnWork(work)
+                                continue
+                            }
+                            do {
+                                let started = ContinuousClock.now
+                                let finished = try await managedRangeRequest(id: id, runID: runID,
+                                    source: source, work: work, writer: writer, queue: queue,
+                                    controller: controller, workerIndex: workerIndex,
+                                    expectedETag: expectedETag, expectedLastModified: expectedLastModified,
+                                    rateLimiter: rateLimiter)
+                                bytes += finished.result.bytesWritten
+                                result = finished.result
+                                let pending = await queue.pendingCount()
+                                if finished.reason == .complete, pending > 0,
+                                   !(await rateLimiter.isLimited()) {
+                                    _ = await controller.reportCompletion(workerIndex: workerIndex,
+                                        bytes: finished.result.bytesWritten,
+                                        elapsed: ContinuousClock.now - started,
+                                        remainingWork: await queue.remainingCount())
+                                }
+                            } catch HTTPRangeRuntimeError.noWork {
+                                continue
+                            } catch {
+                                await queue.stopWork()
+                                await controller.stop()
+                                throw error
+                            }
+                        }
+                        return .init(lastResult: result, bytesWritten: bytes)
+                    }
+                }
+                var results: [HTTPRangeWorkerResult] = []
+                do {
+                    for try await result in group {
+                        if let result { results.append(result) }
+                        if results.count == workerCount { group.cancelAll() }
+                    }
+                } catch {
+                    await queue.stopWork()
+                    await controller.stop()
+                    group.cancelAll()
+                    throw error
+                }
+                return results
+            }
+            await checkpointManagedRanges(id: id, runID: runID, writer: writer)
+            return results
+        } catch {
+            // Structural updates can finish while cancellation is propagating.
+            // Use the writer's final positions with whichever layout was saved.
+            await checkpointManagedRanges(id: id, runID: runID, writer: writer)
+            throw error
+        }
+    }
+
+    private func managedRangeRequest(
+        id: DownloadID, runID: UUID, source: DownloadSource, work: HTTPRangeWork,
+        writer: PartFileWriter, queue: HTTPRangeWorkQueue,
+        controller: HTTPRangeConcurrencyController, workerIndex: Int, expectedETag: String?,
+        expectedLastModified: String?, rateLimiter: DownloadRateLimiter
+    ) async throws -> HTTPManagedRangeResult {
+        // The transport buffer is reserved after FD and Range admission, and
+        // before a helper changes its parent's boundary.
+        do {
+            return try await withHTTPFileDescriptorLease(budget: fileDescriptorBudget, downloadID: id) { [self] in
+                let reservation = try await rangeConnectionBudget.acquire(taskID: id)
+                do {
+                    let prepared = try await downloader.prepareRangeResponse()
+                    do {
+                        guard workerIndex < (await controller.currentLimit()) else {
+                            throw HTTPRangeRuntimeError.noWork
+                        }
+                        let item: HTTPRangeWorkItem
+                        switch work {
+                        case .pending(let pending): item = pending
+                        case .help(let help):
+                            guard let child = try await commitManagedSplit(id: id, runID: runID,
+                                help: help, writer: writer) else { throw HTTPRangeRuntimeError.noWork }
+                            item = child
+                            await queue.activateChild(child)
+                            await queue.finishHelp(help.id)
+                        }
+                        try Task.checkCancellation()
+                        guard await isRangeRunActive(id: id, runID: runID) else { throw CancellationError() }
+                        let isHelper: Bool = if case .help = work { true } else { false }
+                        let lease = HTTPRangeLease(id: UUID(), runID: runID, item: item,
+                            control: HTTPRangeRequestControl(), isHelper: isHelper)
+                        await registerRangeRequest(id: id, lease: lease)
+                        await writer.registerRange(lease)
+                        await queue.started(lease)
+                        do {
+                            let outcome = try await downloader.downloadManagedRange(source: source, lease: lease,
+                                writer: writer, prepared: prepared, expectedETag: expectedETag,
+                                expectedLastModified: expectedLastModified,
+                                progress: { [weak self] bytes in
+                                    await self?.persistManagedRangeProgress(id: id, lease: lease,
+                                        writer: writer, bytes: bytes)
+                                }, rateLimiter: rateLimiter, metrics: metrics, downloadID: id,
+                                activity: await requestActivityHandler(for: id))
+                            if outcome.reason == .complete, !(await rateLimiter.isLimited()) {
+                                let telemetry = lease.control.snapshot()
+                                let elapsed = downloadMetricsNow() - telemetry.started
+                                // Achieved end-to-end goodput is a conservative
+                                // helper estimate, even when local writes were
+                                // a large share of a very fast request.
+                                if elapsed > 0 {
+                                    await recordManagedRangeRate(id: id, runID: runID,
+                                        rate: Double(outcome.result.bytesWritten) * 1e9 / Double(elapsed),
+                                        helper: lease.isHelper)
+                                }
+                            }
+                            let position = await writer.rangePosition(lease.id)
+                            var remaining: HTTPRangeWorkItem?
+                            if outcome.reason == .reassigned, let position, position.next <= position.end {
+                                remaining = .init(partID: item.partID, start: position.next, end: position.end,
+                                    downloaded: item.downloaded + position.next - item.start)
+                                await checkpointManagedRanges(id: id, runID: runID, writer: writer)
+                            }
+                            await retireRangeRequest(id: id, lease: lease)
+                            await writer.unregisterRange(lease.id)
+                            await queue.finished(lease, remaining: remaining)
+                            await prepared.cancel()
+                            await rangeConnectionBudget.release(reservation)
+                            return outcome
+                        } catch {
+                            // Preserve final writes even if the task was paused
+                            // before its last progress callback was delivered.
+                            await checkpointManagedRanges(id: id, runID: runID, writer: writer)
+                            await retireRangeRequest(id: id, lease: lease)
+                            await writer.unregisterRange(lease.id)
+                            await queue.finished(lease)
+                            throw error
+                        }
+                    } catch {
+                        await prepared.cancel()
+                        throw error
+                    }
+                } catch {
+                    await rangeConnectionBudget.release(reservation)
+                    throw error
+                }
+            }
+        } catch {
+            if case HTTPRangeRuntimeError.noWork = error { await queue.returnWork(work) }
+            else if case .help(let help) = work { await queue.finishHelp(help.id) }
+            throw error
+        }
+    }
+
+    private func recordManagedRangeRate(id: DownloadID, runID: UUID, rate: Double, helper: Bool) {
+        guard rangeRuns[id] == runID, rate.isFinite, rate > 0 else { return }
+        rangeRecentRates[id]?.record(rate: rate, at: downloadMetricsNow(), helper: helper)
+    }
+
+    private func isRangeRunActive(id: DownloadID, runID: UUID) -> Bool {
+        rangeRuns[id] == runID && records[id]?.status == .downloading && !shuttingDown
+    }
+
+    private func registerRangeRequest(id: DownloadID, lease: HTTPRangeLease) {
+        rangeRequests[id, default: [:]][lease.item.partID] = lease.id
+    }
+
+    private func retireRangeRequest(id: DownloadID, lease: HTTPRangeLease) {
+        if rangeRequests[id]?[lease.item.partID] == lease.id {
+            rangeRequests[id]?[lease.item.partID] = nil
+        }
+    }
+
+    private func persistManagedRangeProgress(id: DownloadID, lease: HTTPRangeLease,
+                                              writer: PartFileWriter, bytes: Int64) async {
+        guard rangeRuns[id] == lease.runID,
+              rangeRequests[id]?[lease.item.partID] == lease.id,
+              var record = records[id], record.status == .downloading,
+              let index = record.parts.firstIndex(where: { $0.id == lease.item.partID }),
+              let end = record.parts[index].to else { return }
+        let length = end - record.parts[index].from + 1
+        record.parts[index].downloaded = min(length, max(record.parts[index].downloaded,
+            lease.item.downloaded + bytes))
+        record.parts[index].completed = record.parts[index].downloaded == length
+        record.downloadedBytes = record.parts.reduce(0) { $0 + $1.downloaded }
+        record.updatedAt = Date()
+        records[id] = record
+        // The live counters are UI progress. Only a synchronized writer
+        // snapshot is allowed to become a resumable checkpoint.
+        if !rangeStructuralUpdates.contains(id), shouldPersistProgress(id: id,
+            downloadedBytes: record.downloadedBytes, force: record.parts[index].completed) {
+            await checkpointManagedRanges(id: id, runID: lease.runID, writer: writer)
+        }
+        if shouldEmitProgress(id: id, force: record.parts[index].completed) {
+            emit(.updated(records[id] ?? record))
+        }
+    }
+
+    private func hasHTTPPartCapacity(id: DownloadID) -> Bool {
+        guard let record = records[id] else { return false }
+        return compactCompletedHTTPParts(record.parts, id: id).count < 128
+    }
+
+    private func commitManagedSplit(id: DownloadID, runID: UUID, help: HTTPRangeHelp,
+                                    writer: PartFileWriter) async throws -> HTTPRangeWorkItem? {
+        let candidate = await writer.rangeSnapshots().first(where: { $0.lease.id == help.parentID })
+        let now = downloadMetricsNow()
+        guard isRangeRunActive(id: id, runID: runID), schedulerConfiguration.dynamicPartCreation,
+              !rangeStructuralUpdates.contains(id), hasHTTPPartCapacity(id: id),
+              now - min(now, help.offeredAt) <= 2_000_000_000,
+              let highestID = rangePartHighWater[id], highestID < Int.max,
+              let candidate, !candidate.splitPending,
+              candidate.telemetry.phase == .receiving || candidate.telemetry.phase == .writing,
+              now - min(now, candidate.telemetry.lastByte) <= 2_000_000_000 else { return nil }
+        rangeStructuralUpdates.insert(id)
+        defer { rangeStructuralUpdates.remove(id) }
+        let start = ContinuousClock.now
+        guard let split = await writer.prepareRangeSplit(parentID: help.parentID, childPartID: highestID + 1,
+            policy: HTTPRangeSplitPolicy(), holderRate: help.holderRate,
+            helperRate: help.helperRate, setupSeconds: help.setupSeconds + rangeSaveCostSeconds) else { return nil }
+        rangePartHighWater[id] = highestID + 1
+        do {
+            let positions = try await writer.synchronizedRangePositions()
+            guard rangeRuns[id] == runID, var updated = records[id],
+                  let parent = updated.parts.firstIndex(where: { $0.id == split.parentPartID }) else {
+                throw CancellationError()
+            }
+            updated.parts[parent].to = split.child.start - 1
+            updated.parts.append(.init(id: split.child.partID, from: split.child.start,
+                                      to: split.child.end))
+            applyRangePositions(positions, to: &updated)
+            updated.parts = compactCompletedHTTPParts(updated.parts, id: id)
+            guard updated.parts.count <= 128 else {
+                throw DownloadCoreError.responseMismatch("HTTP Range 工作块数量超出上限")
+            }
+            updated.updatedAt = Date()
+            updated.revision += 1
+            records[id] = updated
+            let accepted = try await store.save(updated)
+            guard accepted else { throw CancellationError() }
+            let canRun = isRangeRunActive(id: id, runID: runID) && !Task.isCancelled
+            await writer.resolveRangeSplit(split, accepted: canRun)
+            rangeSaveCostSeconds = min(2, max(0.001, (rangeSaveCostSeconds +
+                Double(downloadMetricsNanoseconds(ContinuousClock.now - start)) / 1e9) / 2))
+            emit(.updated(records[id] ?? updated))
+            return canRun ? split.child : nil
+        } catch {
+            await writer.resolveRangeSplit(split, accepted: false)
+            throw error
+        }
+    }
+
+    private func applyRangePositions(_ positions: [Int: Int64], to record: inout DownloadRecord) {
+        for index in record.parts.indices {
+            guard let end = record.parts[index].to else { continue }
+            // Completed adjacent parts may have been compacted under one
+            // retired ID. Its old per-request cursor must not shorten that
+            // already synchronized combined prefix in later checkpoints.
+            if let next = positions[record.parts[index].id],
+               !record.parts[index].completed || rangeRequests[record.id]?[record.parts[index].id] != nil {
+                record.parts[index].downloaded = max(0,
+                    min(end - record.parts[index].from + 1, next - record.parts[index].from))
+            }
+            record.parts[index].completed = record.parts[index].downloaded == end - record.parts[index].from + 1
+        }
+        record.downloadedBytes = record.parts.reduce(0) { $0 + $1.downloaded }
+    }
+
+    private func compactCompletedHTTPParts(_ parts: [DownloadPart], id: DownloadID) -> [DownloadPart] {
+        var result: [DownloadPart] = []
+        let live = Set(rangeRequests[id]?.keys.map { $0 } ?? [])
+        for part in parts.sorted(by: { $0.from < $1.from }) {
+            if part.completed, !live.contains(part.id), let last = result.last,
+               last.completed, !live.contains(last.id), last.to.map({ $0 + 1 == part.from }) == true {
+                result[result.count - 1].to = part.to
+                result[result.count - 1].downloaded += part.downloaded
+            } else { result.append(part) }
+        }
+        return result
+    }
+
+    private func checkpointManagedRanges(id: DownloadID, runID: UUID, writer: PartFileWriter) async {
+        guard rangeRuns[id] == runID, !rangeStructuralUpdates.contains(id) else { return }
+        rangeStructuralUpdates.insert(id)
+        defer { rangeStructuralUpdates.remove(id) }
+        do {
+            let positions = try await writer.synchronizedRangePositions()
+            guard rangeRuns[id] == runID, var record = records[id],
+                  record.status == .downloading || record.status == .paused else { return }
+            applyRangePositions(positions, to: &record)
+            record.revision += 1
+            records[id] = record
+            try await store.save(record)
+        } catch { reportPersistenceFailure("range final positions", id: id, error: error) }
     }
 
     private func downloadRangeWithBudget(
@@ -1940,6 +2394,7 @@ public actor DownloadService {
     }
 
     private func recordHostPerformance(
+        id: DownloadID,
         store: HostPerformanceStore,
         key: HostPerformanceKey,
         controller: HTTPRangeConcurrencyController,
@@ -1948,12 +2403,19 @@ public actor DownloadService {
         succeeded: Bool
     ) async {
         let observation = await controller.observation()
+        if succeeded, rangeStrategy != .baseline {
+            // Explicit speed caps and runs consisting solely of a resumed
+            // tail provide no steady-state host bandwidth observation.
+            guard !(await activeRateLimiters[id]?.isLimited() ?? false),
+                  observation.stableGoodputBytesPerSecond != nil else { return }
+        }
         let elapsedNanoseconds = max(
             1,
             downloadMetricsNanoseconds(ContinuousClock.now - startedAt)
         )
         let goodput = succeeded && bytesWritten > 0
-            ? Double(bytesWritten) * 1_000_000_000 / Double(elapsedNanoseconds)
+            ? (rangeStrategy == .baseline ? nil : observation.stableGoodputBytesPerSecond)
+                ?? (Double(bytesWritten) * 1_000_000_000 / Double(elapsedNanoseconds))
             : nil
         do {
             let updated = try await store.observe(
@@ -2026,7 +2488,7 @@ public actor DownloadService {
         record.updatedAt = Date()
         records[id] = record
         let force = record.parts[index].completed
-        if shouldPersistProgress(
+        if !rangeStructuralUpdates.contains(id), shouldPersistProgress(
             id: id,
             downloadedBytes: record.downloadedBytes,
             force: force

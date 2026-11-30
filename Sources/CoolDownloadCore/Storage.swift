@@ -144,9 +144,10 @@ public actor DownloadStore {
         }
     }
 
-    public func save(_ record: DownloadRecord) throws {
+    @discardableResult
+    public func save(_ record: DownloadRecord) throws -> Bool {
         if let current = records[record.id], current.revision > record.revision {
-            return
+            return false
         }
         let startedAt = metricsEnabled ? downloadMetricsNow() : 0
         let resources = metricsEnabled ? DownloadResourceSnapshot.capture() : nil
@@ -252,7 +253,7 @@ public actor DownloadStore {
                     )
                 }
             }
-            guard !result.stale else { return }
+            guard !result.stale else { return false }
             records[record.id] = record
             latestMutationStats = result.stats
             if metricsEnabled, let resources {
@@ -273,6 +274,7 @@ public actor DownloadStore {
                     succeeded: true
                 ))
             }
+            return true
         } catch let error as DownloadCoreError {
             throw error
         } catch let error as MetadataDatabaseError {

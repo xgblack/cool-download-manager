@@ -444,6 +444,7 @@ private final class URLSessionRequestContext: @unchecked Sendable {
     private var responseResolved = false
     private var isTerminal = false
     private var lifecycle = URLSessionRequestLifecycle()
+    private var completionWaiters: [CheckedContinuation<Void, Never>] = []
     private var effectiveRequest: URLRequest?
 
     private let outputChunkSize = 256 * 1024
@@ -513,7 +514,8 @@ private final class URLSessionRequestContext: @unchecked Sendable {
             body: body,
             effectiveRequest: lock.withLock { effectiveRequest },
             networkMetrics: networkMetrics,
-            cancelBody: { [self] in cancelBody() }
+            cancelBody: { [self] in cancelBody() },
+            waitForCompletion: { [self] in await waitForCompletion() }
         )
         resolveResponse(.success(transportResponse))
         return lock.withLock {
@@ -565,6 +567,8 @@ private final class URLSessionRequestContext: @unchecked Sendable {
         let shouldRemove: Bool
         lock.lock()
         shouldRemove = lifecycle.markComplete()
+        let waiters = completionWaiters
+        completionWaiters.removeAll()
         if !isTerminal {
             isTerminal = true
         }
@@ -573,7 +577,19 @@ private final class URLSessionRequestContext: @unchecked Sendable {
         resolveResponse(.failure(
             error ?? DownloadCoreError.responseMismatch("响应未返回 HTTP 标头")
         ))
+        waiters.forEach { $0.resume() }
         return shouldRemove
+    }
+
+    func waitForCompletion() async {
+        await withCheckedContinuation { continuation in
+            let completed = lock.withLock {
+                if lifecycle.didComplete { return true }
+                completionWaiters.append(continuation)
+                return false
+            }
+            if completed { continuation.resume() }
+        }
     }
 
     func fail(_ error: Error) {
@@ -844,7 +860,21 @@ final class URLSessionHTTPTransport: HTTPTransport, @unchecked Sendable {
     }
 
     public func response(for request: URLRequest) async throws -> HTTPTransportResponse {
+        let prepared = try await prepareResponse()
+        do { return try await prepared.start(request) }
+        catch { await prepared.cancel(); throw error }
+    }
+
+    public func prepareResponse() async throws -> HTTPPreparedResponse {
         let responseBufferLease = try await responseBufferBudget.acquire(Self.responseBufferReservation)
+        return HTTPPreparedResponse(start: { [self] request in
+            try await response(for: request, reservation: responseBufferLease)
+        }, release: { [responseBufferBudget] in
+            await responseBufferBudget.release(responseBufferLease)
+        })
+    }
+
+    private func response(for request: URLRequest, reservation responseBufferLease: HTTPResponseBufferBudget.Lease) async throws -> HTTPTransportResponse {
         let context = URLSessionRequestContext(
             responseBufferBudget: responseBufferBudget,
             responseBufferLease: responseBufferLease
@@ -859,6 +889,7 @@ final class URLSessionHTTPTransport: HTTPTransport, @unchecked Sendable {
             return try await context.waitForResponse()
         } catch {
             context.cancel()
+            await context.waitForCompletion()
             throw error
         }
     }
