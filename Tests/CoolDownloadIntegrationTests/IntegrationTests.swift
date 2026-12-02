@@ -7,12 +7,25 @@ import CoolDownloadCore
 
 @Suite("CoolDownloadIntegration")
 struct IntegrationTests {
-    @Test("Native Messaging writes browser-specific manifests without truncating targets")
+    @Test("Native Messaging upgrades existing browser manifests and authorizes upstream and development extensions")
     func nativeMessagingManifestContents() throws {
         let root = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("cdm-manifests-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: root) }
+        defer {
+            do { try FileManager.default.trashItem(at: root, resultingItemURL: nil) }
+            catch { Issue.record(error, "测试清单目录未能移入废纸篓，已保留：\(root.path)") }
+        }
         let host = URL(fileURLWithPath: "/Applications/Test.app/Contents/MacOS/Host")
+        let chromeDirectory = root.appendingPathComponent("Google/Chrome/NativeMessagingHosts", isDirectory: true)
+        try FileManager.default.createDirectory(at: chromeDirectory, withIntermediateDirectories: true)
+        let previousManifest = try JSONSerialization.data(withJSONObject: [
+            "name": NativeMessagingManifestInstaller.hostName,
+            "description": "previous installation",
+            "path": "/Applications/Previous.app/Contents/MacOS/Host",
+            "type": "stdio",
+            "allowed_origins": [NativeMessagingManifestInstaller.chromeExtensionOrigin]
+        ])
+        try previousManifest.write(to: chromeDirectory.appendingPathComponent("\(NativeMessagingManifestInstaller.hostName).json"))
         let written = try NativeMessagingManifestInstaller.install(
             hostExecutableURL: host,
             applicationSupport: root
@@ -33,7 +46,10 @@ struct IntegrationTests {
                 #expect(manifest["allowed_extensions"] as? [String] == [NativeMessagingManifestInstaller.firefoxExtensionID])
                 #expect(manifest["allowed_origins"] == nil)
             } else {
-                #expect(manifest["allowed_origins"] as? [String] == [NativeMessagingManifestInstaller.chromeExtensionOrigin])
+                #expect(manifest["allowed_origins"] as? [String] == [
+                    NativeMessagingManifestInstaller.chromeExtensionOrigin,
+                    NativeMessagingManifestInstaller.chromeDevelopmentExtensionOrigin
+                ])
                 #expect(manifest["allowed_extensions"] == nil)
             }
         }

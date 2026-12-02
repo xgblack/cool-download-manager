@@ -228,7 +228,7 @@ flowchart LR
 | `CoolDownloadManagerCLI` | 下载请求转发及经系统授权的一次性应用安装命令 |
 | `CoolFileActions` | 主应用与一次性安装命令共用的应用校验、同卷替换、回滚及字体注册 |
 | `CoolDownloadBenchmark`（本地可选） | 使用生产下载核心执行可重复性能矩阵并输出结构化报告 |
-| `BrowserExtension/`（独立 Node 项目） | 同仓库维护的上游原版浏览器扩展，单独构建 Chrome 和 Firefox 产物 |
+| `BrowserExtension/`（独立 Node 项目） | 基于上游定制的浏览器扩展，单独构建 Chrome 和 Firefox 产物 |
 
 主应用是下载状态的唯一写入者。浏览器宿主和命令行客户端不包含下载逻辑，下载请求只转交给正在运行的主应用。CLI 的私有应用安装命令仅在系统管理员授权后运行，安装目标限定为 `/Applications`，不接触下载元数据或运行中的下载。
 
@@ -243,7 +243,7 @@ swift test --filter CoolDownloadIntegrationTests --disable-sandbox
 swift build --disable-sandbox
 ```
 
-浏览器扩展原版源码位于 `BrowserExtension/`。使用 Node.js 24，从仓库根目录构建：
+浏览器扩展源码位于 `BrowserExtension/`。使用 Node.js 24，从仓库根目录构建：
 
 ```sh
 npm --prefix BrowserExtension ci
@@ -251,7 +251,7 @@ npm --prefix BrowserExtension run build:chrome
 npm --prefix BrowserExtension run build:firefox
 ```
 
-产物分别输出到 `BrowserExtension/dist/chrome/` 和 `BrowserExtension/dist/firefox/`。扩展构建 CI 与 Swift 测试、macOS 打包独立。本阶段仅导入原版源码并提供构建入口，侧载身份授权与下载行为修复仍需后续适配；来源提交和集成范围见 [浏览器扩展来源与构建](BrowserExtension/UPSTREAM.md)。
+产物分别输出到 `BrowserExtension/dist/chrome/` 和 `BrowserExtension/dist/firefox/`。扩展构建 CI 与 Swift 测试、macOS 打包独立。Chrome/Edge 开发版使用固定 ID `gbaomafdcphbldkjfanldianmfbooiln`，当前客户端生成的 Native Messaging 清单已加入该身份并保留上游兼容；实际生效需运行更新后的客户端。侧载步骤和连接验证边界见 [浏览器扩展来源与构建](BrowserExtension/UPSTREAM.md)。
 
 本地存在 `Benchmarks/CoolDownloadBenchmark/main.swift` 时，SwiftPM 会自动注册基准目标；全新检出不包含该工具，也不影响常规构建、测试与打包。运行本机 Range 性能矩阵：
 
