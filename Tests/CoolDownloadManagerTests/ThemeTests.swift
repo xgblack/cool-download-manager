@@ -7,6 +7,21 @@ import CoolDownloadIntegration
 
 @Suite("主题")
 struct ThemeTests {
+    @Test("不同捕获操作可以再次下载同一地址，同一操作只显示一次确认")
+    func browserCaptureIntentQueue() {
+        let first = AddDownloadsRequest(items: [.init(link: "https://fixture.invalid/same.zip")],
+                                        captureId: UUID().uuidString)
+        let second = AddDownloadsRequest(items: first.items, captureId: UUID().uuidString)
+        var queue = BrowserDownloadRequestQueue()
+        #expect(queue.enqueue(first) == first)
+        #expect(queue.enqueue(first) == nil)
+        #expect(queue.enqueue(second) == nil)
+        #expect(queue.pending == [second])
+        #expect(queue.cancel(first) == second)
+        #expect(queue.active == second)
+        #expect(queue.enqueue(first) == nil)
+    }
+
     @Test("主题解析在切换系统模式时清除固定外观")
     func resolvesThemeModes() {
         #expect(AppSettingsModel.defaults(home: URL(fileURLWithPath: "/tmp")).theme == "system")

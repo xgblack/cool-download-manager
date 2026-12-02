@@ -113,14 +113,103 @@ public actor DownloadStore {
 
     func stageBrowserDownload(_ source: DownloadSource, start: Bool) throws -> PendingBrowserDownload {
         let id = try reserveNextID()
-        let now = Date()
         try database.transaction { context in
-            let task = NSEntityDescription.insertNewObject(forEntityName: "DownloadTask", into: context)
-            _ = try Self.syncAttributes(.init(id: id, source: source, folder: "", name: "",
-                                              createdAt: now, updatedAt: now), into: task, context: context)
-            task.setValue(start, forKey: "browserPendingStart")
+            try Self.insertPendingBrowserDownload(id: id, source: source, start: start, context: context)
         }
         return PendingBrowserDownload(id: id, source: source, start: start)
+    }
+
+    private static func insertPendingBrowserDownload(
+        id: DownloadID, source: DownloadSource, start: Bool, context: NSManagedObjectContext
+    ) throws {
+        let now = Date()
+        let task = NSEntityDescription.insertNewObject(forEntityName: "DownloadTask", into: context)
+        _ = try syncAttributes(.init(id: id, source: source, folder: "", name: "",
+                                     createdAt: now, updatedAt: now), into: task, context: context)
+        task.setValue(start, forKey: "browserPendingStart")
+    }
+
+    func acceptBrowserCapture(id rawID: String, source: DownloadSource, silent: Bool, start: Bool) throws -> BrowserCapture {
+        let id = try BrowserCaptureError.normalizedID(rawID)
+        let payload = BrowserCapturePayload(source: source, silent: silent, start: start)
+        let taskID = silent ? try reserveNextID() : nil
+        return try database.transaction { context in
+            let request = NSFetchRequest<NSManagedObject>(entityName: "BrowserCapture")
+            request.predicate = NSPredicate(format: "captureId == %@", id)
+            if let existing = try context.fetch(request).first {
+                let capture = try Self.decodeCapture(existing)
+                if capture.receipt.state != .released {
+                    guard let json = existing.value(forKey: "payloadJSON") as? String,
+                          try MetadataJSON.decode(BrowserCapturePayload.self, from: json) == payload else {
+                        throw BrowserCaptureError.conflict
+                    }
+                }
+                return capture
+            }
+            let row = NSEntityDescription.insertNewObject(forEntityName: "BrowserCapture", into: context)
+            row.setValue(id, forKey: "captureId")
+            row.setValue(try MetadataJSON.encode(payload), forKey: "payloadJSON")
+            row.setValue(BrowserCaptureState.accepted.rawValue, forKey: "state")
+            row.setValue(taskID, forKey: "taskID")
+            row.setValue(Date(), forKey: "createdAt")
+            // The receipt and silent job commit together: an acknowledged
+            // capture can never be left without a recoverable job.
+            if let taskID {
+                try Self.insertPendingBrowserDownload(id: taskID, source: source, start: start, context: context)
+            }
+            return try Self.decodeCapture(row)
+        }
+    }
+
+    func browserCaptureStatus(id rawID: String, releaseIfMissing: Bool) throws -> BrowserCaptureReceipt? {
+        let id = try BrowserCaptureError.normalizedID(rawID)
+        return try database.transaction { context in
+            let request = NSFetchRequest<NSManagedObject>(entityName: "BrowserCapture")
+            request.predicate = NSPredicate(format: "captureId == %@", id)
+            if let row = try context.fetch(request).first { return try Self.decodeCapture(row).receipt }
+            guard releaseIfMissing else { return nil }
+            // Fence a late /capture before letting the browser resume. A mere
+            // not-found query would race a request still arriving from HTTP.
+            let row = NSEntityDescription.insertNewObject(forEntityName: "BrowserCapture", into: context)
+            row.setValue(id, forKey: "captureId")
+            row.setValue(BrowserCaptureState.released.rawValue, forKey: "state")
+            row.setValue(Date(), forKey: "createdAt")
+            return BrowserCaptureReceipt(captureId: id, state: .released)
+        }
+    }
+
+    func pendingBrowserCaptures() throws -> [BrowserCapture] {
+        try database.perform { context in
+            let request = NSFetchRequest<NSManagedObject>(entityName: "BrowserCapture")
+            request.predicate = NSPredicate(format: "state == %@", BrowserCaptureState.accepted.rawValue)
+            request.sortDescriptors = [NSSortDescriptor(key: "createdAt", ascending: true)]
+            return try context.fetch(request).map(Self.decodeCapture)
+        }
+    }
+
+    func finishBrowserCapture(id rawID: String) throws {
+        let id = try BrowserCaptureError.normalizedID(rawID)
+        try database.transaction { context in
+            let request = NSFetchRequest<NSManagedObject>(entityName: "BrowserCapture")
+            request.predicate = NSPredicate(format: "captureId == %@ AND state == %@", id,
+                                             BrowserCaptureState.accepted.rawValue)
+            try context.fetch(request).first?.setValue(BrowserCaptureState.processed.rawValue, forKey: "state")
+        }
+    }
+
+    private static func decodeCapture(_ row: NSManagedObject) throws -> BrowserCapture {
+        guard let id = row.value(forKey: "captureId") as? String,
+              let value = row.value(forKey: "state") as? String,
+              let state = BrowserCaptureState(rawValue: value) else {
+            throw BrowserCaptureError.invalidRequest
+        }
+        let payload = try (row.value(forKey: "payloadJSON") as? String).map {
+            try MetadataJSON.decode(BrowserCapturePayload.self, from: $0)
+        }
+        guard state == .released || payload != nil else { throw BrowserCaptureError.invalidRequest }
+        return BrowserCapture(receipt: .init(captureId: id, state: state), source: payload?.source,
+                              silent: payload?.silent ?? false, start: payload?.start ?? false,
+                              taskID: (row.value(forKey: "taskID") as? NSNumber)?.int64Value)
     }
 
     func pendingBrowserDownloads() throws -> [PendingBrowserDownload] {
@@ -145,7 +234,7 @@ public actor DownloadStore {
     }
 
     @discardableResult
-    public func save(_ record: DownloadRecord) throws -> Bool {
+    public func save(_ record: DownloadRecord, browserCaptureID: String? = nil) throws -> Bool {
         if let current = records[record.id], current.revision > record.revision {
             return false
         }
@@ -198,6 +287,23 @@ public actor DownloadStore {
                     )
                     if task.value(forKey: "browserPendingStart") != nil {
                         task.setValue(nil, forKey: "browserPendingStart")
+                    }
+                    if let browserCaptureID {
+                        let id = try BrowserCaptureError.normalizedID(browserCaptureID)
+                        let captureRequest = NSFetchRequest<NSManagedObject>(entityName: "BrowserCapture")
+                        captureRequest.predicate = NSPredicate(format: "captureId == %@", id)
+                        guard let receipt = try context.fetch(captureRequest).first,
+                              receipt.value(forKey: "state") as? String == BrowserCaptureState.accepted.rawValue,
+                              let json = receipt.value(forKey: "payloadJSON") as? String else {
+                            throw BrowserCaptureError.conflict
+                        }
+                        let payload = try MetadataJSON.decode(BrowserCapturePayload.self, from: json)
+                        if let previous = receipt.value(forKey: "taskID") as? NSNumber,
+                           previous.int64Value != record.id { throw BrowserCaptureError.conflict }
+                        receipt.setValue(record.id, forKey: "taskID")
+                        // A confirmed interactive download and its receipt commit
+                        // atomically, so a crash cannot reopen it as a second add.
+                        if !payload.silent { receipt.setValue(BrowserCaptureState.processed.rawValue, forKey: "state") }
                     }
                     if self.metricsEnabled {
                         self.metrics.record(.checkpointPhase(

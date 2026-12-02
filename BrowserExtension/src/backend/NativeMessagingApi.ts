@@ -1,6 +1,8 @@
+// Modified for CoolDownloadManager: add receipt-based browser capture actions.
 import {IAppApi} from "~/backend/IAppApi";
 import {AddDownloadRequest} from "~/interfaces/AddDownloadRequest";
 import {NativeMessagingTransport} from "./nativemessaging/NativeMessagingTransport";
+import {CaptureCapabilities, CaptureReceipt, CaptureRequest, parseCaptureReceipt} from "~/backend/BrowserCapture";
 
 
 export class NativeMessagingApi implements IAppApi {
@@ -61,5 +63,19 @@ export class NativeMessagingApi implements IAppApi {
             null,
         );
         return true;
+    }
+
+    async capabilities(): Promise<CaptureCapabilities> {
+        return await this.transport.requestTyped<CaptureCapabilities>("capabilities", null);
+    }
+
+    async capture(request: CaptureRequest): Promise<CaptureReceipt> {
+        return parseCaptureReceipt(await this.transport.requestTyped<unknown>("capture", request), request.captureId);
+    }
+
+    async resolveCapture(captureId: string): Promise<CaptureReceipt> {
+        return parseCaptureReceipt(await this.transport.requestTyped<unknown>("capture-status", {
+            captureId, releaseIfMissing: true,
+        }), captureId);
     }
 }

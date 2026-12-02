@@ -1,5 +1,3 @@
-import BackgroundEntryBuilder from "~/background/background";
-
-
-BackgroundEntryBuilder.create().start()
+// Modified for CoolDownloadManager: load synchronous background listener registration.
+import "~/background/background";
 

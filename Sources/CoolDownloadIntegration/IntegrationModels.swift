@@ -81,21 +81,39 @@ public struct AddDownloadOptions: Codable, Equatable, Sendable {
 public struct AddDownloadsRequest: Codable, Equatable, Sendable {
     public var items: [IntegrationDownloadCredential]
     public var options: AddDownloadOptions
+    public var captureId: String?
 
-    public init(items: [IntegrationDownloadCredential], options: AddDownloadOptions = .init()) {
+    public init(items: [IntegrationDownloadCredential], options: AddDownloadOptions = .init(), captureId: String? = nil) {
         self.items = items
         self.options = options
+        self.captureId = captureId
     }
 
     private enum CodingKeys: String, CodingKey {
-        case items, options
+        case items, options, captureId
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         items = try container.decode([IntegrationDownloadCredential].self, forKey: .items)
         options = try container.decodeIfPresent(AddDownloadOptions.self, forKey: .options) ?? .init()
+        captureId = try container.decodeIfPresent(String.self, forKey: .captureId)
     }
+}
+
+public struct BrowserCaptureStatusRequest: Codable, Sendable {
+    public let captureId: String
+    public let releaseIfMissing: Bool
+
+    public init(captureId: String, releaseIfMissing: Bool = false) {
+        self.captureId = captureId
+        self.releaseIfMissing = releaseIfMissing
+    }
+}
+
+public struct BrowserIntegrationCapabilities: Codable, Sendable {
+    public let captureProtocolVersion: Int
+    public init(captureProtocolVersion: Int) { self.captureProtocolVersion = captureProtocolVersion }
 }
 
 public struct HeadlessDownloadRequest: Codable, Equatable, Sendable {
@@ -152,7 +170,10 @@ public struct IntegrationQueue: Codable, Equatable, Sendable {
 }
 
 public protocol DownloadIntegrationHandler: Sendable {
+    var supportsBrowserCapture: Bool { get }
     func addFromBrowser(_ request: AddDownloadsRequest) async throws
+    func captureFromBrowser(_ request: AddDownloadsRequest) async throws -> BrowserCaptureReceipt
+    func browserCaptureStatus(_ request: BrowserCaptureStatusRequest) async throws -> BrowserCaptureReceipt?
     func listQueues() async throws -> [IntegrationQueue]
     func addHeadless(_ request: HeadlessDownloadRequest) async throws -> DownloadID
     func patchSource(id: DownloadID, patch: DownloadSourcePatch) async throws -> DownloadSourcePatchResult
@@ -161,6 +182,7 @@ public protocol DownloadIntegrationHandler: Sendable {
 public enum DownloadIntegrationError: Error, LocalizedError, Sendable, Equatable {
     case confirmationUnavailable
     case sourcePatchUnavailable
+    case captureUnavailable
 
     public var errorDescription: String? {
         switch self {
@@ -168,11 +190,23 @@ public enum DownloadIntegrationError: Error, LocalizedError, Sendable, Equatable
             return "无法打开下载确认窗口"
         case .sourcePatchUnavailable:
             return "当前下载处理器不支持更新来源"
+        case .captureUnavailable:
+            return "当前客户端不支持安全的浏览器接管，请更新客户端"
         }
     }
 }
 
 public extension DownloadIntegrationHandler {
+    var supportsBrowserCapture: Bool { false }
+
+    func captureFromBrowser(_ request: AddDownloadsRequest) async throws -> BrowserCaptureReceipt {
+        throw DownloadIntegrationError.captureUnavailable
+    }
+
+    func browserCaptureStatus(_ request: BrowserCaptureStatusRequest) async throws -> BrowserCaptureReceipt? {
+        throw DownloadIntegrationError.captureUnavailable
+    }
+
     func patchSource(
         id: DownloadID,
         patch: DownloadSourcePatch
@@ -184,6 +218,7 @@ public extension DownloadIntegrationHandler {
 }
 
 public actor CoreDownloadIntegrationHandler: DownloadIntegrationHandler {
+    public nonisolated var supportsBrowserCapture: Bool { true }
     private let service: DownloadService
     private let queuesProvider: @Sendable () async throws -> [IntegrationQueue]
     private let queueItemAdder: (@Sendable (DownloadID, DownloadID) async throws -> Void)?
@@ -196,6 +231,7 @@ public actor CoreDownloadIntegrationHandler: DownloadIntegrationHandler {
     private var browserJobs: [BrowserJob] = []
     private var resolvedBrowserItems: [ResolvedBrowserItem] = []
     private var stoppingBrowserWorker = false
+    private var scheduledCaptureIDs: Set<String> = []
 
     public init(
         service: DownloadService,
@@ -216,6 +252,7 @@ public actor CoreDownloadIntegrationHandler: DownloadIntegrationHandler {
     private enum BrowserJob {
         case silent(PendingBrowserDownload)
         case interactive(AddDownloadsRequest)
+        case captured(BrowserCapture)
     }
 
     private struct ResolvedBrowserItem {
@@ -229,6 +266,10 @@ public actor CoreDownloadIntegrationHandler: DownloadIntegrationHandler {
     /// Accept locally before replying to the old extension; its HTTP timeout
     /// must not include a round trip to the download site.
     public func addFromBrowser(_ request: AddDownloadsRequest) async throws {
+        if request.captureId != nil {
+            _ = try await captureFromBrowser(request)
+            return
+        }
         guard !stoppingBrowserWorker else { throw DownloadCoreError.cancelled }
         if request.options.silentAdd {
             for item in request.items {
@@ -243,8 +284,60 @@ public actor CoreDownloadIntegrationHandler: DownloadIntegrationHandler {
     }
 
     public func restoreBrowserDownloads() async throws {
-        for pending in try await service.pendingBrowserDownloads() {
+        let captures = try await service.pendingBrowserCaptures()
+        let capturedIDs = Set(captures.compactMap(\.taskID))
+        for pending in try await service.pendingBrowserDownloads() where !capturedIDs.contains(pending.id) {
             enqueueBrowserJob(.silent(pending))
+        }
+        for capture in captures { enqueueCapture(capture) }
+    }
+
+    public func captureFromBrowser(_ request: AddDownloadsRequest) async throws -> BrowserCaptureReceipt {
+        guard !stoppingBrowserWorker else { throw DownloadCoreError.cancelled }
+        guard let id = request.captureId, request.items.count == 1 else { throw BrowserCaptureError.invalidRequest }
+        guard request.options.silentAdd || interactiveAddHandler != nil else {
+            throw DownloadIntegrationError.confirmationUnavailable
+        }
+        let capture = try await service.acceptBrowserCapture(id: id, source: request.items[0].asCoreSource(),
+                                                            silent: request.options.silentAdd, start: request.options.silentStart)
+        enqueueCapture(capture)
+        return capture.receipt
+    }
+
+    public func browserCaptureStatus(_ request: BrowserCaptureStatusRequest) async throws -> BrowserCaptureReceipt? {
+        try await service.browserCaptureStatus(id: request.captureId, releaseIfMissing: request.releaseIfMissing)
+    }
+
+    public func finishBrowserCapture(id: String) async throws {
+        try await service.finishBrowserCapture(id: id)
+        // Keep the process-local marker: a concurrent retry may still hold an
+        // older accepted snapshot. The stored receipt protects future launches.
+    }
+
+    private func enqueueCapture(_ capture: BrowserCapture) {
+        guard capture.receipt.state == .accepted,
+              scheduledCaptureIDs.insert(capture.receipt.captureId).inserted else { return }
+        enqueueBrowserJob(.captured(capture))
+    }
+
+    private func processCapture(_ capture: BrowserCapture) async throws {
+        let id = capture.receipt.captureId
+        do {
+            guard let source = capture.source else { throw BrowserCaptureError.invalidRequest }
+            if capture.silent, let taskID = capture.taskID {
+                if let existing = await service.snapshot().downloads.first(where: { $0.id == taskID }) {
+                    if capture.start && existing.status == .added { try await startBrowserItem(id: taskID) }
+                } else if let pending = try await service.pendingBrowserDownloads().first(where: { $0.id == taskID }) {
+                    try await processBrowserDownload(pending, captureID: id)
+                }
+                try await finishBrowserCapture(id: id)
+            } else {
+                try await processBrowserConfirmation(.init(items: [.init(source: source)],
+                                                           options: .init(silentStart: capture.start), captureId: id))
+            }
+        } catch {
+            scheduledCaptureIDs.remove(id)
+            throw error
         }
     }
 
@@ -273,6 +366,7 @@ public actor CoreDownloadIntegrationHandler: DownloadIntegrationHandler {
                 switch browserJobs.removeFirst() {
                 case .silent(let pending): try await processBrowserDownload(pending)
                 case .interactive(let request): try await processBrowserConfirmation(request)
+                case .captured(let capture): try await processCapture(capture)
                 }
             } catch is CancellationError {
                 if Task.isCancelled { break }
@@ -327,10 +421,10 @@ public actor CoreDownloadIntegrationHandler: DownloadIntegrationHandler {
         return nil
     }
 
-    private func processBrowserDownload(_ pending: PendingBrowserDownload) async throws {
+    private func processBrowserDownload(_ pending: PendingBrowserDownload, captureID: String? = nil) async throws {
         let item = IntegrationDownloadCredential(source: pending.source)
         let present = Set(await service.snapshot().downloads.map(\.id))
-        let history = recentBrowserItems(silent: true).filter { $0.taskID.map(present.contains) == true }
+        let history = captureID == nil ? recentBrowserItems(silent: true).filter { $0.taskID.map(present.contains) == true } : []
         let exact = exactMatch(item, history: history)
         let resolution = exact == nil ? try await resolveBrowserItem(item) : nil
         try Task.checkCancellation()
@@ -360,9 +454,11 @@ public actor CoreDownloadIntegrationHandler: DownloadIntegrationHandler {
             return
         }
         let preview = resolution?.verified == true ? resolution?.preview : nil
-        let id = try await service.promoteBrowserDownload(pending, preview: preview)
-        resolvedBrowserItems.append(.init(inputs: [item], resolution: resolution,
-                                          taskID: id, finishedAt: .now))
+        let id = try await service.promoteBrowserDownload(pending, preview: preview, captureID: captureID)
+        if captureID == nil {
+            resolvedBrowserItems.append(.init(inputs: [item], resolution: resolution,
+                                              taskID: id, finishedAt: .now))
+        }
         if pending.start { try await startBrowserItem(id: id) }
     }
 
@@ -371,12 +467,13 @@ public actor CoreDownloadIntegrationHandler: DownloadIntegrationHandler {
         var items: [IntegrationDownloadCredential] = []
         var additions: [ResolvedBrowserItem] = []
         for item in request.items {
-            let history = recentBrowserItems(silent: false) + additions
+            let history = request.captureId == nil ? recentBrowserItems(silent: false) + additions : []
             if exactMatch(item, history: history) != nil { continue }
             let resolution = try await resolveBrowserItem(item)
             try Task.checkCancellation()
             if resolution?.isNoContent == true, let message = nonFileMessage(resolution) {
                 await browserErrorHandler(message)
+                if let id = request.captureId { try await finishBrowserCapture(id: id) }
                 continue
             }
             if redirectMatch(item, resolution: resolution, history: history) != nil { continue }
@@ -385,8 +482,8 @@ public actor CoreDownloadIntegrationHandler: DownloadIntegrationHandler {
             additions.append(.init(inputs: [item], resolution: resolution, taskID: nil, finishedAt: .now))
         }
         guard !items.isEmpty else { return }
-        try await interactiveAddHandler(.init(items: items, options: request.options))
-        resolvedBrowserItems.append(contentsOf: additions)
+        try await interactiveAddHandler(.init(items: items, options: request.options, captureId: request.captureId))
+        if request.captureId == nil { resolvedBrowserItems.append(contentsOf: additions) }
     }
 
     private func startBrowserItem(id: DownloadID) async throws {

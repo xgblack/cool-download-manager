@@ -1,3 +1,4 @@
+// Modified for CoolDownloadManager: include macOS DMG in default capture formats.
 import browser from "webextension-polyfill";
 import {run} from "~/utils/ScopeFunctions";
 import Constants from "~/utils/Constants";
@@ -71,7 +72,7 @@ const ConfigType = z.object({
     registeredFileTypes: z.array(z.string()).catch(
         [
             "zip", "rar", "7z", "iso", "tar", "gz",
-            "exe", "msi", "deb", "jar", "apk", "bin",
+            "exe", "msi", "deb", "jar", "apk", "bin", "dmg",
             "mp3", "aac",
             "pdf",
             "mp4", "3gp", "avi", "mkv", "wav", "mpeg",

@@ -1,3 +1,4 @@
+// Modified for CoolDownloadManager: add receipt-based browser capture endpoints.
 import isNetworkError from "is-network-error";
 import {HttpApiError, NetworkError} from "~/backend/BackendError";
 import {AddDownloadRequest} from "~/interfaces/AddDownloadRequest";
@@ -6,6 +7,7 @@ import {getLatestConfig} from "~/configs/Config";
 import {isNullOrBlank} from "~/utils/StringUtils";
 import {head} from "lodash";
 import Constants from "~/utils/Constants";
+import {CaptureCapabilities, CaptureReceipt, CaptureRequest, parseCaptureReceipt} from "~/backend/BrowserCapture";
 
 export function createHttpApiClient(
     port: number,
@@ -29,7 +31,7 @@ export class HttpApi implements IAppApi {
         if (!isNullOrBlank(apiKey)) {
             headers[Constants.authHeaderName] = apiKey
         }
-        const timeout = 500
+        const timeout = ["capture", "capture-status", "capabilities"].includes(path) ? 3000 : 500
         const controller = new AbortController()
         const id = setTimeout(() => controller.abort(), timeout)
         let response: Response
@@ -63,5 +65,19 @@ export class HttpApi implements IAppApi {
     async ping(): Promise<boolean> {
         await this.request("ping", null)
         return true
+    }
+
+    async capabilities(): Promise<CaptureCapabilities> {
+        return await (await this.request("capabilities", null)).json();
+    }
+
+    async capture(request: CaptureRequest): Promise<CaptureReceipt> {
+        const response = await this.request("capture", request);
+        return parseCaptureReceipt(await response.json(), request.captureId);
+    }
+
+    async resolveCapture(captureId: string): Promise<CaptureReceipt> {
+        const response = await this.request("capture-status", {captureId, releaseIfMissing: true});
+        return parseCaptureReceipt(await response.json(), captureId);
     }
 }

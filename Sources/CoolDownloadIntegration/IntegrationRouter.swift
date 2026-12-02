@@ -94,6 +94,23 @@ public actor IntegrationRouter {
             switch (request.method.uppercased(), request.path) {
             case ("POST", "/ping"):
                 return .text(200, "pong")
+            case ("POST", "/capabilities"):
+                return HTTPResponse(statusCode: 200, headers: ["Content-Type": "application/json"],
+                                    body: try encoder.encode(BrowserIntegrationCapabilities(
+                                        captureProtocolVersion: handler.supportsBrowserCapture ? 1 : 0)))
+            case ("POST", "/capture"):
+                let addition = try decoder.decode(AddDownloadsRequest.self, from: request.body)
+                if addition.options.silentAdd || addition.options.silentStart {
+                    guard authenticated else { return .text(401, "Unauthorized") }
+                }
+                let receipt = try await handler.captureFromBrowser(addition)
+                return HTTPResponse(statusCode: 200, headers: ["Content-Type": "application/json"],
+                                    body: try encoder.encode(receipt))
+            case ("POST", "/capture-status"):
+                let status = try decoder.decode(BrowserCaptureStatusRequest.self, from: request.body)
+                let receipt = try await handler.browserCaptureStatus(status)
+                return HTTPResponse(statusCode: 200, headers: ["Content-Type": "application/json"],
+                                    body: try encoder.encode(receipt))
             case ("GET", "/queues"):
                 let queues = try await handler.listQueues()
                 return HTTPResponse(
@@ -128,6 +145,10 @@ public actor IntegrationRouter {
                 }
                 return .text(404, "Not Found")
             }
+        } catch let error as BrowserCaptureError {
+            return .text(error == .conflict ? 409 : 400, "Invalid browser capture")
+        } catch DownloadIntegrationError.captureUnavailable {
+            return .text(501, "Browser capture protocol unavailable")
         } catch let error as DecodingError {
             _ = error
             return .text(400, "Invalid request")

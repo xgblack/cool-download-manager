@@ -1,6 +1,8 @@
+// Modified for CoolDownloadManager: preserve capture IDs across transport fallback.
 import {IAppApi} from "~/backend/IAppApi";
 import {AddDownloadRequest} from "~/interfaces/AddDownloadRequest";
 import _ from "lodash";
+import {CaptureCapabilities, CaptureReceipt, CaptureRequest} from "~/backend/BrowserCapture";
 
 export class CompositeAppApi implements IAppApi {
     constructor(
@@ -40,5 +42,18 @@ export class CompositeAppApi implements IAppApi {
 
     ping(): Promise<boolean> {
         return this.action(api => api.ping())
+    }
+
+    capabilities(): Promise<CaptureCapabilities> {
+        return this.action(api => api.capabilities());
+    }
+
+    capture(request: CaptureRequest): Promise<CaptureReceipt> {
+        // The operation ID remains unchanged across transports and lost replies.
+        return this.action(api => api.capture(request));
+    }
+
+    resolveCapture(captureId: string): Promise<CaptureReceipt> {
+        return this.action(api => api.resolveCapture(captureId));
     }
 }

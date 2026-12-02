@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import CoolDownloadCore
 
 public enum AppInstanceState: String, Codable, Sendable {
     case starting, ready, failed, stopping
@@ -43,6 +44,8 @@ public final class AppInstanceController: @unchecked Sendable {
     private var showMain: (@Sendable () async -> Void)?
     private var pendingShowMain = false
     private var addDownload: (@Sendable (AddDownloadsRequest) async throws -> Void)?
+    private var captureDownload: (@Sendable (AddDownloadsRequest) async throws -> BrowserCaptureReceipt)?
+    private var captureStatus: (@Sendable (BrowserCaptureStatusRequest) async throws -> BrowserCaptureReceipt?)?
 
     public init(socketURL: URL) throws {
         let directory = socketURL.deletingLastPathComponent()
@@ -99,10 +102,19 @@ public final class AppInstanceController: @unchecked Sendable {
         }
     }
 
+    public func configureBrowserCapture(
+        capture: @escaping @Sendable (AddDownloadsRequest) async throws -> BrowserCaptureReceipt,
+        status: @escaping @Sendable (BrowserCaptureStatusRequest) async throws -> BrowserCaptureReceipt?
+    ) {
+        lock.withLock { captureDownload = capture; captureStatus = status }
+    }
+
     public func setFailed(_ message: String) {
         lock.withLock {
             guard status.state != .stopping else { return }
             addDownload = nil
+            captureDownload = nil
+            captureStatus = nil
             status = AppInstanceStatus(state: .failed, message: message)
         }
     }
@@ -111,6 +123,8 @@ public final class AppInstanceController: @unchecked Sendable {
         lock.withLock {
             status = AppInstanceStatus(state: .stopping)
             addDownload = nil
+            captureDownload = nil
+            captureStatus = nil
         }
     }
 
@@ -142,8 +156,8 @@ public final class AppInstanceController: @unchecked Sendable {
             if let action = result.1 { await action() }
             return .init(requestId: message.requestId, action: message.action, payload: "true")
         }
-        let (current, handler) = lock.withLock { (status, addDownload) }
-        guard message.action == "add" || message.action == "ping" else {
+        let (current, handler, capture, captureStatus) = lock.withLock { (status, addDownload, captureDownload, self.captureStatus) }
+        guard ["add", "ping", "capabilities", "capture", "capture-status"].contains(message.action) else {
             return Self.failure(message, type: "unsupported_action", description: "不支持的操作")
         }
         guard current.state == .ready else {
@@ -154,6 +168,26 @@ public final class AppInstanceController: @unchecked Sendable {
             return .init(requestId: message.requestId, action: message.action, payload: "true")
         }
         do {
+            let encoder = JSONEncoder()
+            if message.action == "capabilities" {
+                let value = BrowserIntegrationCapabilities(captureProtocolVersion: capture != nil && captureStatus != nil ? 1 : 0)
+                return .init(requestId: message.requestId, action: message.action,
+                             payload: String(decoding: try encoder.encode(value), as: UTF8.self))
+            }
+            if message.action == "capture" {
+                guard let capture else { throw DownloadIntegrationError.captureUnavailable }
+                let request = try JSONDecoder().decode(AddDownloadsRequest.self, from: Data(message.payload.utf8))
+                let receipt = try await capture(request)
+                return .init(requestId: message.requestId, action: message.action,
+                             payload: String(decoding: try encoder.encode(receipt), as: UTF8.self))
+            }
+            if message.action == "capture-status" {
+                guard let captureStatus else { throw DownloadIntegrationError.captureUnavailable }
+                let request = try JSONDecoder().decode(BrowserCaptureStatusRequest.self, from: Data(message.payload.utf8))
+                let receipt = try await captureStatus(request)
+                return .init(requestId: message.requestId, action: message.action,
+                             payload: String(decoding: try encoder.encode(receipt), as: UTF8.self))
+            }
             guard let handler else { throw AppInstanceError.unavailable("下载处理器尚未就绪") }
             let request = try JSONDecoder().decode(AddDownloadsRequest.self, from: Data(message.payload.utf8))
             try await handler(request)

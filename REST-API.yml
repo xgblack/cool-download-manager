@@ -7,9 +7,10 @@ info:
     is enabled by default on every route, including ping. Empty configured keys
     prevent authenticated HTTP startup. Legacy anonymous configurations pause HTTP
     until the user enables authentication or explicitly accepts anonymous local access
-    in Settings. Confirmed anonymous mode permits only ping, queue reads and /add
-    requests that open user confirmation. /start-headless-download, source updates
-    and /add with silentAdd or silentStart always require a nonempty matching key,
+    in Settings. Confirmed anonymous mode permits ping, capabilities, capture status,
+    queue reads and /add or /capture requests that open user confirmation.
+    /start-headless-download, source updates and /add or /capture with silentAdd
+    or silentStart always require a nonempty matching key,
     even in anonymous mode. These unauthorized commands return 401 without calling
     the download handler. Anonymous clients performing silent commands must now send
     X-Api-Key; a key can be managed in Settings while ordinary authentication is off.
@@ -46,6 +47,105 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
 
+  /capabilities:
+    post:
+      summary: Discover browser handoff support before submitting a capture
+      description: Requires a key by default; available without one in confirmed anonymous mode.
+      responses:
+        "200":
+          description: Version 1 supports durable capture and ownership resolution; 0 is unsupported.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [captureProtocolVersion]
+                properties:
+                  captureProtocolVersion:
+                    type: integer
+                    enum: [0, 1]
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /capture:
+    post:
+      summary: Accept one browser download with a durable operation ID
+      description: |
+        Pause and verify the browser item before calling. Returns after the receipt
+        and recoverable job have committed; remote probing and user confirmation
+        happen later. Cancel the browser item only after an accepted or processed
+        receipt. Repeating the same captureId and payload returns its receipt without
+        creating another task, including after application restart or task deletion.
+        A different intentional download must use a new captureId. Reusing an accepted
+        or processed ID with different source/options returns 409. A released ID
+        remains released and cannot accept a late submission. Interactive requests
+        may omit the key in confirmed anonymous mode; either silent flag requires it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BrowserCaptureRequest"
+      responses:
+        "200":
+          description: Persisted handoff decision; acceptance does not mean the file has finished downloading.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BrowserCaptureReceipt"
+        "400":
+          description: Invalid operation ID, JSON, source, or item count.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: The operation ID already belongs to a different request.
+        "500":
+          description: Acceptance could not be confirmed. Resolve the operation before resuming the browser.
+        "501":
+          description: The handler does not support the capture protocol.
+
+  /capture-status:
+    post:
+      summary: Resolve an uncertain capture and optionally fence a missing operation
+      description: |
+        Use the original captureId after a lost reply. With releaseIfMissing true,
+        atomically persist released if no receipt exists. This prevents an original
+        request still in transit from later starting a second download. Resume the
+        browser only on released; accepted and processed mean the desktop owns it.
+        Without this flag, an unknown operation returns null and does not authorize
+        resuming. An unavailable or malformed response also leaves ownership unknown.
+        Requires a key by default; available in confirmed anonymous mode.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [captureId, releaseIfMissing]
+              properties:
+                captureId:
+                  type: string
+                  format: uuid
+                releaseIfMissing:
+                  type: boolean
+      responses:
+        "200":
+          description: Current receipt, or null when missing and releaseIfMissing is false.
+          content:
+            application/json:
+              schema:
+                type: object
+                nullable: true
+                allOf:
+                  - $ref: "#/components/schemas/BrowserCaptureReceipt"
+        "400":
+          description: Invalid operation ID or JSON.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          description: Ownership could not be resolved; keep the browser paused and retry.
+        "501":
+          description: The handler does not support the capture protocol.
+
   /add:
     post:
       summary: Add download sources through browser integration
@@ -55,6 +155,8 @@ paths:
         mode, interactive requests may omit the key; setting either silentAdd or
         silentStart to true always requires X-Api-Key. silentStart requests should
         also set silentAdd to bypass the confirmation window and start immediately.
+        An optional captureId uses the same durable acceptance as /capture but
+        preserves the legacy text response. Use /capture to receive the decision.
       requestBody:
         required: true
         description: Download sources with optional silent execution flags.
@@ -68,6 +170,10 @@ paths:
                 - type: object
                   required: [items]
                   properties:
+                    captureId:
+                      type: string
+                      format: uuid
+                      description: Optional durable capture ID; limits items to exactly one when supplied.
                     items:
                       type: array
                       items:
@@ -264,6 +370,45 @@ components:
             type: string
             example: Unauthorized
   schemas:
+    BrowserCaptureRequest:
+      type: object
+      required: [captureId, items]
+      properties:
+        captureId:
+          type: string
+          format: uuid
+          description: Stable operation ID for one browser download, preserved across all transports and retries.
+        items:
+          type: array
+          minItems: 1
+          maxItems: 1
+          items:
+            $ref: "#/components/schemas/DownloadSource"
+        options:
+          type: object
+          properties:
+            silentAdd:
+              type: boolean
+              default: false
+            silentStart:
+              type: boolean
+              default: false
+    BrowserCaptureReceipt:
+      type: object
+      required: [captureId, state]
+      properties:
+        captureId:
+          type: string
+          format: uuid
+          description: The normalized lowercase operation ID.
+        state:
+          type: string
+          enum: [accepted, processed, released]
+          description: |
+            accepted: desktop owns a recoverable pending request.
+            processed: desktop handled the request, including confirmation cancellation;
+            retrying must not create another task. released: desktop did not accept
+            and will refuse future submissions for this ID.
     DownloadSource:
       type: object
       required: [link]

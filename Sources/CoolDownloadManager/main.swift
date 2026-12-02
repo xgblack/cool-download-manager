@@ -99,6 +99,13 @@ final class CoolDownloadManagerAppDelegate: NSObject, NSApplicationDelegate {
             guard let instance else { return }
             if let failure { instance.setFailed(failure) }
             else {
+                instance.configureBrowserCapture(capture: { [weak store] request in
+                    guard let store else { throw AppInstanceError.stopping }
+                    return try await store.captureFromBrowser(request)
+                }, status: { [weak store] request in
+                    guard let store else { throw AppInstanceError.stopping }
+                    return try await store.browserCaptureStatus(request)
+                })
                 instance.setReady { [weak store] request in
                     guard let store else { throw AppInstanceError.stopping }
                     try await store.addFromBrowser(request)

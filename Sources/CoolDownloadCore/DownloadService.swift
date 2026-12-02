@@ -399,6 +399,25 @@ public actor DownloadService {
         try await store.pendingBrowserDownloads()
     }
 
+    public func acceptBrowserCapture(id: String, source: DownloadSource, silent: Bool, start: Bool) async throws -> BrowserCapture {
+        guard !shuttingDown else { throw DownloadCoreError.cancelled }
+        let source = try DownloadSourceSecurity.validatedForPersistence(source)
+        if let name = source.suggestedName?.nilIfBlank { _ = try validatedName(name) }
+        return try await store.acceptBrowserCapture(id: id, source: source, silent: silent, start: start)
+    }
+
+    public func browserCaptureStatus(id: String, releaseIfMissing: Bool = false) async throws -> BrowserCaptureReceipt? {
+        try await store.browserCaptureStatus(id: id, releaseIfMissing: releaseIfMissing)
+    }
+
+    public func pendingBrowserCaptures() async throws -> [BrowserCapture] {
+        try await store.pendingBrowserCaptures()
+    }
+
+    public func finishBrowserCapture(id: String) async throws {
+        try await store.finishBrowserCapture(id: id)
+    }
+
     public func discardPendingBrowserDownload(id: DownloadID) async throws {
         try await store.discardPendingBrowserDownload(id: id)
     }
@@ -449,8 +468,8 @@ public actor DownloadService {
         try await addRecord(request, preview: preview, pendingID: nil)
     }
 
-    public func promoteBrowserDownload(_ pending: PendingBrowserDownload, preview: DownloadPreview?) async throws -> DownloadID {
-        try await addRecord(.init(source: preview?.source ?? pending.source, start: false),
+    public func promoteBrowserDownload(_ pending: PendingBrowserDownload, preview: DownloadPreview?, captureID: String? = nil) async throws -> DownloadID {
+        try await addRecord(.init(source: preview?.source ?? pending.source, start: false, browserCaptureID: captureID),
                             preview: preview, pendingID: pending.id)
     }
 
@@ -505,7 +524,7 @@ public actor DownloadService {
         pendingDestinations[id] = [record.destinationURL.standardizedFileURL,
                                    record.incompleteURL.standardizedFileURL]
         defer { pendingDestinations[id] = nil }
-        try await store.save(record)
+        try await store.save(record, browserCaptureID: request.browserCaptureID)
         records[id] = record
         if requestedName == nil, suggestedName == nil, previewName != nil {
             previewAutomaticNames[id] = name

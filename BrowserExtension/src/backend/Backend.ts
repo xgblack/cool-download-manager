@@ -1,3 +1,4 @@
+// Modified for CoolDownloadManager: negotiate durable browser capture before submitting.
 import {createHttpApiClient, HttpApi} from "~/backend/HttpApi";
 import {run} from "~/utils/ScopeFunctions";
 import * as Configs from "~/configs/Config"
@@ -9,6 +10,7 @@ import {NativeMessagingApi} from "~/backend/NativeMessagingApi";
 import {NativeMessagingTransport} from "~/backend/nativemessaging/NativeMessagingTransport";
 import {CompositeAppApi} from "~/backend/CompositeAppApi";
 import {distinctUntilChanged, map} from "rxjs";
+import {CaptureRequest, CaptureUnsupportedError} from "~/backend/BrowserCapture";
 
 const nativeMessagingTransport = new NativeMessagingTransport(Constants.packageName)
 
@@ -96,6 +98,21 @@ export async function addDownload(
         items: downloadRequestItems,
         options: downloadRequestOptions,
     })
+}
+
+export async function captureDownload(request: CaptureRequest) {
+    const api = getApi();
+    let capabilities;
+    try { capabilities = await api.capabilities(); }
+    catch { throw new CaptureUnsupportedError("客户端未能确认安全接管能力"); }
+    if (capabilities?.captureProtocolVersion !== 1) {
+        throw new CaptureUnsupportedError("客户端需要更新才能安全接管下载");
+    }
+    return await api.capture(request);
+}
+
+export async function resolveCapture(captureId: string) {
+    return await getApi().resolveCapture(captureId);
 }
 
 export async function isAppReachable() {

@@ -1,3 +1,4 @@
+// Modified for CoolDownloadManager: use a single MV3 submission owner and track redirect chains.
 import * as Configs from "~/configs/Config";
 import {getLatestConfig} from "~/configs/Config";
 import {inRange} from "~/utils/NumberUtils";
@@ -17,6 +18,8 @@ import {getContentLength, getContentType} from "~/utils/HeaderUtils";
 import {getFileExtension, getFileFromHeaders, getFileFromUrl} from "~/utils/URLUtils";
 import _ from "lodash";
 import * as BackgroundSharedState from "~/background/BackgroundSharedState";
+import {DownloadCaptureCoordinator} from "~/linkgrabber/DownloadCaptureCoordinator";
+import type {Downloads} from "webextension-polyfill";
 
 type TabInfo = {
     title?: string,
@@ -28,6 +31,7 @@ export type InterceptedBrowserRequestWithResponse = {
     finalRequest: WebRequest.OnSendHeadersDetailsType,
     finalResponse?: WebRequest.OnHeadersReceivedDetailsType,
     handledOnWebRequest?: boolean,
+    urls: Set<string>,
 }
 
 export abstract class DownloadLinkInterceptor {
@@ -40,10 +44,12 @@ export abstract class DownloadLinkInterceptor {
         if (request) {
             // track redirects
             request.finalRequest = requestHeaders
+            request.urls.add(requestHeaders.url)
         } else {
             this.pendingRequests[id] = {
                 initialRequest: requestHeaders,
                 finalRequest: requestHeaders,
+                urls: new Set([requestHeaders.url]),
             }
         }
     }
@@ -276,7 +282,7 @@ export abstract class DownloadLinkInterceptor {
 
     // end of helper functions
 
-    redirectDownloadsToExtension() {
+    redirectDownloadsToExtension(ready: Promise<unknown> = Promise.resolve()) {
         const filter: WebRequest.RequestFilter = {
             urls: ["*://*/*"],
         }
@@ -316,8 +322,16 @@ export abstract class DownloadLinkInterceptor {
             },
             filter,
         )
+        browser.webRequest.onBeforeRedirect.addListener(details => {
+            const request = this.pendingRequests[details.requestId];
+            if (request) {
+                request.urls.add(details.url);
+                request.urls.add(details.redirectUrl);
+            }
+        }, filter);
         browser.webRequest.onResponseStarted.addListener(
-            (details) => {
+            async (details) => {
+                await ready;
                 const request = this.pendingRequests[details.requestId]
                 if (!request) {
                     return
@@ -333,7 +347,8 @@ export abstract class DownloadLinkInterceptor {
             ],
         )
         browser.webRequest.onResponseStarted.addListener(
-            (details) => {
+            async (details) => {
+                await ready;
                 const request = this.pendingRequests[details.requestId]
                 if (!request) {
                     return
@@ -366,6 +381,11 @@ export abstract class DownloadLinkInterceptor {
                         return this.passResponse()
                     }
                     request.finalResponse = details
+                    request.urls.add(details.url);
+                    // MV3 observes headers only. The download item is the sole
+                    // submission owner; never submit from both event families.
+                    if (!this.canBlockResponse()) return this.passResponse();
+                    await ready;
                     const result = this.shouldHandleRequestForDirectDownload(details);
                     if (!result) {
                         return this.passResponse()
@@ -400,7 +420,15 @@ export abstract class DownloadLinkInterceptor {
                 return extra
             })
         )
+        if (!this.canBlockResponse()) {
+            new DownloadCaptureCoordinator(ready, download => this.createCaptureCandidate(download), async download => {
+                const request = this.getInterceptedRequestByUrl(download.url, undefined, download.startTime);
+                if (request) await this.onDownloadSendToAppSuccess(request.finalRequest);
+            }).register();
+            return;
+        }
         browser.downloads?.onCreated?.addListener(async (details) => {
+            await ready;
             if (!getLatestConfig().autoCaptureLinks) {
                 // console.log("autoCaptureLinks is disabled")
                 return
@@ -502,6 +530,30 @@ export abstract class DownloadLinkInterceptor {
         })
     }
 
+    private createCaptureCandidate(download: Downloads.DownloadItem & {finalUrl?: string}): DownloadRequestItem | null {
+        const config = getLatestConfig();
+        if (!/^https?:\/\//.test(download.url)) return null;
+        const request = this.getInterceptedRequestByUrl(download.url, download.finalUrl, download.startTime);
+        // The downloads API does not expose the HTTP method. With no observed
+        // GET request, leave POST/retry/unattributed downloads in the browser.
+        if (!request || request.finalRequest.method !== "GET") return null;
+        const link = request.finalRequest.url;
+        const page = this.getDownloadPage(request.finalRequest) || download.referrer || null;
+        if ([download.url, download.finalUrl, link, page].some(url => url && this.isInConfigBlacklist(url))) return null;
+        if (this.isBypassShortcutPressed()) return null;
+        const responseHeaders = getHeaders(request.finalResponse?.responseHeaders);
+        const size = download.totalBytes >= 0 ? download.totalBytes : getContentLength(responseHeaders);
+        if (!this.doWeAcceptThisFileSize(size)) return null;
+        const filename = getFileFromHeaders(responseHeaders) ||
+            download.filename.split(/[\\/]/).pop() || getFileFromUrl(download.finalUrl || link);
+        if (!filename || !this.isInRegisteredFileFormats(getFileExtension(filename))) return null;
+        return {
+            ...this.createDirectDownloadItemFromWebRequest(request.finalRequest),
+            link, downloadPage: page, suggestedName: filename,
+            headers: config.sendHeaders ? this.createDirectDownloadItemFromWebRequest(request.finalRequest).headers : null,
+        };
+    }
+
     private shouldSkipUninterceptedDownloads() {
         // browser.downloads might creates download that are manually created without initial requests.
         // for example
@@ -515,22 +567,21 @@ export abstract class DownloadLinkInterceptor {
     }
 
     async cancelDownload(id: number) {
-        try {
-            await browser.downloads.cancel(id)
-            await browser.downloads.erase({id: id})
-            await browser.downloads.removeFile(id)
-        } catch (error) {
-
-        }
+        await browser.downloads.cancel(id)
+        const current = (await browser.downloads.search({id}))[0];
+        if (current && current.state !== "interrupted") throw new Error("Browser download was not cancelled");
+        if (current) await browser.downloads.erase({id});
     }
 
 
-    getInterceptedRequestByUrl(url: string) {
-        return Object.values(this.pendingRequests).find(
-            pr => {
-                return pr.finalRequest.url === url || pr.initialRequest.url === url
-            }
-        )
+    getInterceptedRequestByUrl(url: string, finalUrl?: string, startTime?: string) {
+        const candidates = Object.values(this.pendingRequests).filter(pr =>
+            pr.urls.has(url) || (finalUrl && pr.urls.has(finalUrl)));
+        const start = startTime ? Date.parse(startTime) : Date.now();
+        candidates.sort((a, b) => Math.abs(a.initialRequest.timeStamp - start) - Math.abs(b.initialRequest.timeStamp - start));
+        if (candidates.length > 1 && candidates[0].initialRequest.timeStamp === candidates[1].initialRequest.timeStamp &&
+            !_.isEqual(candidates[0].finalRequest.requestHeaders, candidates[1].finalRequest.requestHeaders)) return undefined;
+        return candidates[0];
     }
 
     onMediaDetected(tabId: number, mediaResult: InterceptedMediaResult) {

@@ -1,3 +1,4 @@
+// Modified for CoolDownloadManager: enable alarms for pending download handoff recovery.
 import pkg from "../../package.json";
 import ManifestPermissions = chrome.runtime.ManifestPermissions;
 
@@ -55,5 +56,6 @@ export function getCommonPermissions():ManifestPermissions[]{
         "downloads",
         "notifications",
         "nativeMessaging",
+        "alarms",
     ]
 }

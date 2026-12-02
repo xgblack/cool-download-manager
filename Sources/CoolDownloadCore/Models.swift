@@ -299,6 +299,7 @@ public struct AddDownloadRequest: Codable, Sendable, Equatable {
     public var categoryID: DownloadID?
     public var start: Bool
     public var taskSettings: DownloadTaskSettings?
+    public var browserCaptureID: String?
 
     public init(
         source: DownloadSource,
@@ -307,7 +308,8 @@ public struct AddDownloadRequest: Codable, Sendable, Equatable {
         queueID: DownloadID? = nil,
         categoryID: DownloadID? = nil,
         start: Bool = false,
-        taskSettings: DownloadTaskSettings? = nil
+        taskSettings: DownloadTaskSettings? = nil,
+        browserCaptureID: String? = nil
     ) {
         self.source = source
         self.folder = folder
@@ -316,6 +318,7 @@ public struct AddDownloadRequest: Codable, Sendable, Equatable {
         self.categoryID = categoryID
         self.start = start
         self.taskSettings = taskSettings
+        self.browserCaptureID = browserCaptureID
     }
 }
 

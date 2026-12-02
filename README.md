@@ -185,7 +185,7 @@ swift run --disable-sandbox CoolDownloadManager
 
 本机 HTTP 接口默认监听 `127.0.0.1:15151` 并启用密钥认证，可在设置中关闭接口、修改端口或管理密钥。明确允许匿名访问后，只有连通性检查、读取队列及需要用户确认的添加请求可以不带密钥；静默添加、直接下载和更新来源始终要求 `X-Api-Key`。已有匿名静默调用方需要补充此请求头。Native Messaging 私有通道不受此变更影响。接口定义见 [REST-API.yml](REST-API.yml)。
 
-现有 AB 扩展无需更新。桌面端先受理交接，再检查网站响应。短时间内，同一来源或实际重定向到同一文件的兼容请求会共用任务。服务器返回相同的强 ETag 和文件大小时，可以识别带有不同浏览器导航请求头的重复提交。稍后重新下载和应用内手动添加照常可用。
+旧 AB 扩展继续兼容，使用桌面端已有的短窗口去重。仓库内定制 Chrome/Edge 扩展配合新版客户端时，先暂停浏览器下载，收到客户端持久化回执后再取消浏览器项目；一次点击的重试共用同一个接管 ID，应用重启或任务删除也不会重复添加。另一次主动点击使用新 ID，可以再次下载同一地址。回执无法确认时保留暂停并提示；明确未接收时才按设置恢复原浏览器下载。完整行为与侧载步骤见 [浏览器扩展说明](BrowserExtension/UPSTREAM.md)。
 
 应用运行后，可使用命令行客户端执行连通性检查或添加任务：
 
@@ -247,11 +247,12 @@ swift build --disable-sandbox
 
 ```sh
 npm --prefix BrowserExtension ci
+npm --prefix BrowserExtension test
 npm --prefix BrowserExtension run build:chrome
 npm --prefix BrowserExtension run build:firefox
 ```
 
-产物分别输出到 `BrowserExtension/dist/chrome/` 和 `BrowserExtension/dist/firefox/`。扩展构建 CI 与 Swift 测试、macOS 打包独立。Chrome/Edge 开发版使用固定 ID `gbaomafdcphbldkjfanldianmfbooiln`，当前客户端生成的 Native Messaging 清单已加入该身份并保留上游兼容；实际生效需运行更新后的客户端。侧载步骤和连接验证边界见 [浏览器扩展来源与构建](BrowserExtension/UPSTREAM.md)。
+产物分别输出到 `BrowserExtension/dist/chrome/` 和 `BrowserExtension/dist/firefox/`。扩展构建、扩展行为测试、Swift 测试和 macOS 打包相互独立。Chrome/Edge 开发版使用固定 ID `gbaomafdcphbldkjfanldianmfbooiln`，客户端授权该身份并保留上游兼容。启用新的接管修复需运行更新后的客户端并重新加载扩展，已有自定义捕获格式需确认包含 `dmg`。侧载步骤和真实网站验证边界见 [浏览器扩展来源与构建](BrowserExtension/UPSTREAM.md)。
 
 本地存在 `Benchmarks/CoolDownloadBenchmark/main.swift` 时，SwiftPM 会自动注册基准目标；全新检出不包含该工具，也不影响常规构建、测试与打包。运行本机 Range 性能矩阵：
 

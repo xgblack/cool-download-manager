@@ -35,6 +35,7 @@ enum SettingsRoute: Hashable {
 
 private final class BrowserConfirmationSession {
     let request: AddDownloadsRequest
+    var isFinishing = false
 
     init(request: AddDownloadsRequest) {
         self.request = request
@@ -436,7 +437,7 @@ final class AppCoordinator: NSObject, ObservableObject {
     ) {
         guard browserConfirmationSession === session,
               browserRequests.active == session.request,
-              state.request == session.request else { return }
+              state.request == session.request, !session.isFinishing else { return }
         Task { @MainActor [weak self] in
             guard let self,
                   browserConfirmationSession === session,
@@ -449,6 +450,7 @@ final class AppCoordinator: NSObject, ObservableObject {
                 categoryID: categoryID,
                 startImmediately: startImmediately,
                 integrationItems: session.request.items,
+                browserCaptureID: session.request.captureId,
                 submission: state.submission
             )
             if succeeded {
@@ -467,7 +469,24 @@ final class AppCoordinator: NSObject, ObservableObject {
         outcome: BrowserConfirmationOutcome
     ) {
         guard browserConfirmationSession === session,
-              browserRequests.active == session.request else { return }
+              browserRequests.active == session.request, !session.isFinishing else { return }
+        if let captureId = session.request.captureId {
+            session.isFinishing = true
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                guard await store.finishBrowserCapture(captureId) else {
+                    session.isFinishing = false
+                    return
+                }
+                guard browserConfirmationSession === session else { return }
+                closeBrowserConfirmation(session, outcome: outcome)
+            }
+        } else {
+            closeBrowserConfirmation(session, outcome: outcome)
+        }
+    }
+
+    private func closeBrowserConfirmation(_ session: BrowserConfirmationSession, outcome: BrowserConfirmationOutcome) {
         let next: AddDownloadsRequest?
         switch outcome {
         case .cancelled:
@@ -635,13 +654,18 @@ struct BrowserDownloadRequestQueue: Equatable {
     /// fallback request cannot become a second confirmation session.
     private struct BrowserDownloadRequestKey: Equatable {
         private let items: [BrowserDownloadIdentity]
+        private let captureId: String?
 
         init(_ request: AddDownloadsRequest) {
             items = request.items.map(BrowserDownloadIdentity.init)
+            captureId = request.captureId
         }
 
         func isCompatible(with other: Self) -> Bool {
-            items.count == other.items.count && zip(items, other.items).allSatisfy {
+            if captureId != nil || other.captureId != nil {
+                return captureId != nil && captureId == other.captureId
+            }
+            return items.count == other.items.count && zip(items, other.items).allSatisfy {
                 $0.isCompatible(with: $1)
             }
         }

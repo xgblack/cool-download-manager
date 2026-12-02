@@ -251,6 +251,27 @@ final class AppStore: ObservableObject {
         try await browserIntegrationHandler.addFromBrowser(request)
     }
 
+    func captureFromBrowser(_ request: AddDownloadsRequest) async throws -> BrowserCaptureReceipt {
+        guard !isShuttingDown, isReady, let browserIntegrationHandler else { throw AppInstanceError.stopping }
+        return try await browserIntegrationHandler.captureFromBrowser(request)
+    }
+
+    func browserCaptureStatus(_ request: BrowserCaptureStatusRequest) async throws -> BrowserCaptureReceipt? {
+        guard !isShuttingDown, isReady, let browserIntegrationHandler else { throw AppInstanceError.stopping }
+        return try await browserIntegrationHandler.browserCaptureStatus(request)
+    }
+
+    func finishBrowserCapture(_ id: String) async -> Bool {
+        do {
+            guard let browserIntegrationHandler else { throw AppInstanceError.stopping }
+            try await browserIntegrationHandler.finishBrowserCapture(id: id)
+            return true
+        } catch {
+            errorMessage = "浏览器下载受理状态未能保存，请重试。"
+            return false
+        }
+    }
+
     func prepareForUpdateRestart(targetBuild: String) async throws {
         guard let service else { return }
         guard let defaults = settingsStore?.defaults.defaults else {
@@ -309,6 +330,7 @@ final class AppStore: ObservableObject {
         categoryID: DownloadID? = nil,
         startImmediately: Bool = true,
         integrationItems: [IntegrationDownloadCredential]? = nil,
+        browserCaptureID: String? = nil,
         submission: DownloadSubmissionState
     ) async -> Bool {
         guard !submission.isSubmitting else { return false }
@@ -388,7 +410,8 @@ final class AppStore: ObservableObject {
                     name: links.count == 1 ? explicitName : nil,
                     queueID: queueID,
                     categoryID: resolvedCategoryID,
-                    start: startImmediately
+                    start: startImmediately,
+                    browserCaptureID: index == 0 ? browserCaptureID : nil
                 ), preview: submission.matchingPreview(for: source))
                 submission.addedIDs.append(id)
             }

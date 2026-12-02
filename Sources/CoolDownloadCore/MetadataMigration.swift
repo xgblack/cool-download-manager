@@ -21,7 +21,8 @@ enum MetadataMigration {
             )
             if model.isConfiguration(withName: nil, compatibleWithStoreMetadata: metadata) { return }
 
-            let sources = [("2", MetadataDatabase.makeVersion2Model()), ("3", MetadataDatabase.makeVersion3Model())]
+            let sources = [("2", MetadataDatabase.makeVersion2Model()), ("3", MetadataDatabase.makeVersion3Model()),
+                           ("4", MetadataDatabase.makeVersion4Model())]
             guard let (version, source) = sources.first(where: {
                 $0.1.isConfiguration(withName: nil, compatibleWithStoreMetadata: metadata)
             }) else {
@@ -78,7 +79,9 @@ enum MetadataMigration {
                     destinationType: NSSQLiteStoreType, destinationOptions: snapshotOptions
                 )
             }
-            guard try counts(at: upgraded, model: destination) == originalCounts else {
+            let upgradedCounts = try counts(at: upgraded, model: destination)
+            guard originalCounts.allSatisfy({ upgradedCounts[$0.key] == $0.value }),
+                  upgradedCounts.filter({ originalCounts[$0.key] == nil }).values.allSatisfy({ $0 == 0 }) else {
                 throw MetadataDatabaseError.loadFailed(url, "迁移前后记录数不一致，未替换原数据库。")
             }
 

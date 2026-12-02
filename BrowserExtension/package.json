@@ -9,6 +9,7 @@
   "private": true,
   "license": "Apache-2.0",
   "scripts": {
+    "test": "node --test tests/*.test.cjs",
     "build": "npm run build:chrome && npm run build:firefox",
     "build:chrome": "cross-env EXTENSION_TARGET=chrome vite build",
     "build:firefox": "cross-env EXTENSION_TARGET=firefox vite build",

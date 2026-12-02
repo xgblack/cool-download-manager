@@ -89,6 +89,31 @@ struct MetadataMigrationTests {
         #expect(try await store.load().allSatisfy { $0.startedAt == started && $0.source.browserEntryLink == nil })
     }
 
+    @Test("v4 upgrade preserves existing and staged downloads and creates an empty receipt store")
+    func migrateVersion4() async throws {
+        let fixture = try Fixture(model: MetadataDatabase.makeVersion4Model())
+        try fixture.populate()
+        try fixture.perform { context in
+            let request = NSFetchRequest<NSManagedObject>(entityName: "DownloadTask")
+            request.predicate = NSPredicate(format: "id == 41")
+            let task = try #require(try context.fetch(request).first)
+            task.setValue(true, forKey: "browserPendingStart")
+            task.setValue("https://entry.fixture.invalid/start", forKey: "browserEntryLink")
+            try context.save()
+        }
+        let original = try fixture.perform(Self.graph)
+        try fixture.close()
+        let database = try MetadataDatabase(rootURL: fixture.root)
+        #expect(try database.perform(Self.graph) == original)
+        let store = try DownloadStore(rootURL: fixture.root, database: database)
+        #expect(try await store.load().map(\.id) == [42])
+        let pending = try #require(try await store.pendingBrowserDownloads().first)
+        #expect(pending.id == 41 && pending.start)
+        #expect(pending.source.browserEntryLink == "https://entry.fixture.invalid/start")
+        #expect(try await store.pendingBrowserCaptures().isEmpty)
+        #expect(try backupDirectories(in: fixture.root).count == 1)
+    }
+
     @Test("read-only startup preserves v2 and asks for a writable migration")
     func readOnlyDoesNotMigrate() throws {
         let fixture = try Fixture()

@@ -12,15 +12,20 @@ public struct NativeMessagingRelay: Sendable {
             if request.content.action == "ping" {
                 return .init(id: request.id, content: try .boolean(true, action: "ping"))
             }
-            guard request.content.action == "add" else {
+            guard let action = request.content.action,
+                  ["add", "capabilities", "capture", "capture-status"].contains(action) else {
                 return .init(id: request.id, content: try .error(type: "unsupported_action", message: "不支持的操作"))
             }
             // Validate before waking the GUI. Preserve the original payload for
             // forwarding and keep credentials out of diagnostics.
-            _ = try JSONDecoder().decode(AddDownloadsRequest.self, from: Data(request.content.payload.utf8))
+            if action == "add" || action == "capture" {
+                _ = try JSONDecoder().decode(AddDownloadsRequest.self, from: Data(request.content.payload.utf8))
+            } else if action == "capture-status" {
+                _ = try JSONDecoder().decode(BrowserCaptureStatusRequest.self, from: Data(request.content.payload.utf8))
+            }
             try AppInstanceClient(socketURL: socketURL).waitUntilReady(timeout: startupTimeout, launch: launch)
             let reply = try PrivateSocketClient(socketURL: socketURL).send(.init(
-                requestId: request.id, action: "add", payload: request.content.payload
+                requestId: request.id, action: action, payload: request.content.payload
             ))
             return .init(id: request.id, content: .init(action: reply.action, isError: reply.isError, payload: reply.payload))
         } catch {

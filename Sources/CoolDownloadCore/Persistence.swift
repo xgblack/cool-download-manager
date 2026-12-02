@@ -66,7 +66,7 @@ public enum MetadataDatabaseError: Error, LocalizedError, Sendable, Equatable {
 /// in code so SwiftPM does not need to copy a model bundle. Known older models
 /// are migrated under the writer lock before any metadata façade is opened.
 public final class MetadataDatabase: @unchecked Sendable {
-    public static let modelVersion = "4"
+    public static let modelVersion = "5"
 
     private final class Registry: @unchecked Sendable {
         let lock = NSLock()
@@ -237,6 +237,31 @@ public final class MetadataDatabase: @unchecked Sendable {
     }
 
     static func makeModel() -> NSManagedObjectModel {
+        let model = makeVersion4Model()
+        let capture = NSEntityDescription()
+        capture.name = "BrowserCapture"
+        capture.managedObjectClassName = "NSManagedObject"
+        capture.properties = [
+            ("captureId", NSAttributeType.stringAttributeType, false),
+            ("payloadJSON", .stringAttributeType, true),
+            ("state", .stringAttributeType, false),
+            ("taskID", .integer64AttributeType, true),
+            ("createdAt", .dateAttributeType, false)
+        ].map { name, type, optional in
+            let attribute = NSAttributeDescription()
+            attribute.name = name
+            attribute.attributeType = type
+            attribute.isOptional = optional
+            return attribute
+        }
+        capture.uniquenessConstraints = [["captureId"]]
+        model.entities.append(capture)
+        model.versionIdentifiers = [modelVersion]
+        return model
+    }
+
+    // Keep historical models unchanged for migration hash matching.
+    static func makeVersion4Model() -> NSManagedObjectModel {
         let model = makeVersion3Model()
         let task = model.entitiesByName["DownloadTask"]!
         let entry = NSAttributeDescription()
@@ -249,7 +274,7 @@ public final class MetadataDatabase: @unchecked Sendable {
         pending.attributeType = .booleanAttributeType
         pending.isOptional = true
         task.properties.append(pending)
-        model.versionIdentifiers = [modelVersion]
+        model.versionIdentifiers = ["4"]
         return model
     }
 
