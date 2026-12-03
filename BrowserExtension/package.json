@@ -1,6 +1,6 @@
 {
   "name": "ab-download-manager-browser-integration",
-  "version": "1.5.3",
+  "version": "1.6.0",
   "displayName": "酷的下载器浏览器拓展",
   "author": "AmirHossein Abdolmotallebi",
   "description": "连接酷的下载管理器，自动捕获下载、发送所选链接与网页媒体。",
