@@ -58,4 +58,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          swift test --disable-sandbox
+          # Swift Testing runs suites in parallel by default. Several existing
+          # macOS/UI tests share MainActor-bound state; on the hosted Xcode 27
+          # runner that can starve preview-session tests until their bounded
+          # waits expire. Keep the release-independent test job deterministic.
+          swift test --disable-sandbox --no-parallel
