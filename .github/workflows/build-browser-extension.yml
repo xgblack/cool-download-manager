@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - develop
+    tags:
+      - "ext-v*"
     paths:
       - "BrowserExtension/**"
       - ".github/workflows/build-browser-extension.yml"
@@ -18,29 +20,123 @@ permissions:
 
 concurrency:
   group: browser-extension-build-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      version: ${{ steps.metadata.outputs.version }}
     defaults:
       run:
         working-directory: BrowserExtension
     steps:
       - name: Check out source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Set up Node.js
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: "24"
 
+      - name: Validate extension version and release tag
+        id: metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const fs = require('node:fs');
+          const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          const lock = JSON.parse(fs.readFileSync('package-lock.json', 'utf8'));
+          const version = pkg.version;
+          if (typeof version !== 'string' || !/^\d+\.\d+\.\d+$/.test(version)) {
+            throw new Error('Extension version must use major.minor.patch');
+          }
+          if (lock.version !== version || lock.packages?.['']?.version !== version) {
+            throw new Error('package.json and package-lock.json versions must match');
+          }
+          if (process.env.GITHUB_REF_TYPE === 'tag' && process.env.GITHUB_REF_NAME !== `ext-v${version}`) {
+            throw new Error(`Release tag must be ext-v${version}; received ${process.env.GITHUB_REF_NAME}`);
+          }
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${version}\n`);
+          console.log(`Browser extension version: ${version}`);
+          NODE
+
       - name: Install locked dependencies
         run: npm ci
 
-      - name: Build Chrome extension
-        run: npm run build:chrome
+      - name: Package Chrome and Edge extension
+        run: npm run pack:chrome
 
-      - name: Build Firefox extension
-        run: npm run build:firefox
+      - name: Package Firefox extension
+        run: npm run pack:firefox
+
+      - name: Prepare versioned packages
+        env:
+          EXTENSION_VERSION: ${{ steps.metadata.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const fs = require('node:fs');
+          const version = process.env.EXTENSION_VERSION;
+          for (const target of ['chrome', 'firefox']) {
+            const manifest = JSON.parse(fs.readFileSync(`dist/${target}/manifest.json`, 'utf8'));
+            if (manifest.version !== version) {
+              throw new Error(`${target} manifest version does not match ${version}`);
+            }
+            fs.copyFileSync(`dist/${target}.zip`, `dist/cooldm-extension-${target}-${version}.zip`);
+          }
+          NODE
+
+      - name: Upload extension packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cooldm-extension-${{ steps.metadata.outputs.version }}
+          path: BrowserExtension/dist/cooldm-extension-*.zip
+          if-no-files-found: error
+
+  release:
+    name: Publish extension release
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/ext-v')
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download extension packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cooldm-extension-${{ needs.build.outputs.version }}
+          path: release
+
+      - name: Publish release without changing desktop Latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          EXTENSION_VERSION: ${{ needs.build.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/extension-release-notes.md" <<'NOTES'
+          酷的下载器浏览器拓展独立发行包。
+
+          - Chrome / Edge：下载 chrome ZIP，解压后在拓展管理页加载解压后的目录。
+          - Firefox：ZIP 为未签名构建包，可用于临时调试或后续商店签名。
+
+          本次发行不包含桌面客户端，客户端安装包和自动更新继续使用客户端发行版。
+          NOTES
+          gh release create "$RELEASE_TAG" \
+            "release/cooldm-extension-chrome-${EXTENSION_VERSION}.zip" \
+            "release/cooldm-extension-firefox-${EXTENSION_VERSION}.zip" \
+            --verify-tag \
+            --draft \
+            --latest=false \
+            --title "酷的下载器浏览器拓展 ${EXTENSION_VERSION}" \
+            --notes-file "$RUNNER_TEMP/extension-release-notes.md"
+          gh release edit "$RELEASE_TAG" --draft=false --latest=false

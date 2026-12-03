@@ -23,7 +23,25 @@ npm --prefix BrowserExtension run build:firefox
 
 产物分别位于 `BrowserExtension/dist/chrome/` 和 `BrowserExtension/dist/firefox/`，每个目录均包含自己的 `manifest.json`。依赖目录 `node_modules/` 和构建产物 `dist/` 由上游 `.gitignore` 排除。
 
-`.github/workflows/build-browser-extension.yml` 负责构建两个浏览器版本；`test-browser-extension.yml` 使用 Node.js 内置测试运行器重放真实接管源码的浏览器事件和通信故障。构建、测试和 macOS 发行各自独立，没有测试依赖或共享取消分组。扩展版本由本目录的 `package.json` 管理，客户端继续使用根目录的 `VERSION` 和 `BUILD_NUMBER`。
+本地生成 ZIP 时，将构建命令替换为 `npm --prefix BrowserExtension run pack:chrome` 或 `npm --prefix BrowserExtension run pack:firefox`，分别生成 `BrowserExtension/dist/chrome.zip`（Chrome / Edge 共用）和 `BrowserExtension/dist/firefox.zip`。两个包均保留 Apache 2.0 LICENSE，重复打包会覆盖构建目录中的同名 ZIP；Firefox 包未签名。
+
+`.github/workflows/build-browser-extension.yml` 负责构建和打包两个浏览器版本；`test-browser-extension.yml` 使用 Node.js 内置测试运行器重放真实接管源码的浏览器事件和通信故障。构建、测试和 macOS 发行各自独立，没有测试依赖或共享取消分组。扩展版本由本目录的 `package.json` 管理，客户端继续使用根目录的 `VERSION` 和 `BUILD_NUMBER`。
+
+## GitHub 自动打包与发布
+
+- 日常构建：`BrowserExtension/` 或拓展构建工作流有变更并推送到 `develop`、提交拉取请求或手动运行构建时，Actions 打包并上传 `cooldm-extension-<version>` 产物，包含 `cooldm-extension-chrome-<version>.zip` 和 `cooldm-extension-firefox-<version>.zip`。
+- 正式发布：推送 `ext-v<version>` 标签后，同一工作流自动打包并创建独立 GitHub Release，附上两个 ZIP。标签必须与 `BrowserExtension/package.json` 及锁文件版本一致，版本不匹配时在安装依赖前失败。
+- 客户端继续使用 `v<version>` 标签。拓展 Release 显式设为非 Latest，避免影响客户端下载更新使用的 `releases/latest/download/appcast.xml`。
+- 构建任务只有读取仓库的权限；写入 Release 的权限仅授予标签发布任务。Release 先创建为草稿，两个包上传成功后再发布；失败的上传会保留草稿，不覆盖已有 Release。
+
+先提交并推送包含拓展修改、版本文件和工作流的提交，再为该提交创建并推送标签。例如当前拓展版本为 `1.6.2`：
+
+```sh
+git tag -a ext-v1.6.2 -m "浏览器拓展 1.6.2"
+git push origin ext-v1.6.2
+```
+
+日常包从 Actions 对应运行的 Artifacts 下载，正式包从 `ext-v1.6.2` 对应 Release 下载。仅修改 `package.json` 的版本号或创建本地标签不会发布，必须推送标签；拓展标签应指向已提交的版本，未提交的工作区修改不会进入发行包。
 
 ## 当前集成范围
 

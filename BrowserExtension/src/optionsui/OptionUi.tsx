@@ -42,13 +42,6 @@ function UtilityLinks() {
                     源代码
                 </a>
             </div>
-            <a
-                href="https://chromewebstore.google.com/detail/bbobopahenonfdgjgaleledndnnfhooj/reviews"
-                target="_blank"
-                rel="noreferrer"
-            >
-                评价上游拓展
-            </a>
             <p className="cdm-utility-name">酷的下载器浏览器拓展</p>
         </footer>
     );
