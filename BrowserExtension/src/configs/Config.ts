@@ -1,10 +1,9 @@
-// Modified for CoolDownloadManager: include macOS DMG in default capture formats.
+// Modified for CoolDownloadManager: customize capture formats and default download preferences.
 import browser from "webextension-polyfill";
 import {run} from "~/utils/ScopeFunctions";
 import Constants from "~/utils/Constants";
 import {z} from "~/utils/Zod";
 import {lazy} from "~/utils/Lazy";
-import {isMac} from "~/utils/platform/Platform";
 import {BehaviorSubject, Observable} from "rxjs";
 
 let _currentConfig: Config | null = null
@@ -62,7 +61,7 @@ export const MAX_ALLOWED_PORT = 65535
  */
 const ConfigType = z.object({
     autoCaptureLinks: z.boolean().catch(true),
-    popupEnabled: z.boolean().catch(true),
+    popupEnabled: z.boolean().catch(false),
     contextMenuEnabled: z.boolean().catch(true),
     port: z.int()
         .min(MIN_ALLOWED_PORT)
@@ -72,26 +71,22 @@ const ConfigType = z.object({
     registeredFileTypes: z.array(z.string()).catch(
         [
             "zip", "rar", "7z", "iso", "tar", "gz",
-            "exe", "msi", "deb", "jar", "apk", "bin", "dmg",
+            "exe", "msi", "deb", "jar", "apk", "bin",
             "mp3", "aac",
             "pdf",
             "mp4", "3gp", "avi", "mkv", "wav", "mpeg",
-            "srt",
+            "srt", "dmg", "pkg", "wma", "mdf", "db", "csv",
+            "sqlite", "sqlite3", "accdb", "xip",
         ]
     ),
     allowPassDownloadIfAppNotRespond: z.boolean().catch(true),
     closeNewTabIfItWasCaptured: z.boolean().catch(true),
-    silentAddDownload: z.boolean().catch(false),
-    silentStartDownload: z.boolean().catch(false),
+    silentAddDownload: z.boolean().catch(true),
+    silentStartDownload: z.boolean().catch(true),
     blacklistedUrls: z.array(z.string()).catch([]),
     // minimum file size to capture in kilobytes. 0 = no minimum (capture all sizes)
-    captureFileSizeMinimumKb: z.int().catch(0),
-    bypassShortcut: z.string().catch(() => {
-        if (isMac()) {
-            return "Backspace"
-        }
-        return "Delete"
-    }),
+    captureFileSizeMinimumKb: z.int().catch(500),
+    bypassShortcut: z.string().catch("Backspace"),
     apiKey: z.string().catch(""),
 })
 

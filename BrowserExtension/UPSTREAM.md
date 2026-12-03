@@ -6,7 +6,7 @@
 - 导入提交：`bf6811dd8a3ee2b47b94d70e13c2c7e70be7be05`
 - 上游扩展版本：`1.5.2`
 - 许可证：保留上游 [Apache 2.0 LICENSE](LICENSE) 及原有声明。
-- 本仓库差异：固定 Chromium 开发公钥；Chrome/Edge MV3 下载接管改为暂停、回执确认、取消的单一路径，增加持久化恢复和接管 ID；HTTP 与 Native Messaging 增加能力查询和接管接口；默认捕获格式增加 `dmg`；新增独立行为测试。拓展界面设计复用项目已有的 Apple 规范。修改过的上游源码带有 `Modified for CoolDownloadManager` 声明。
+- 本仓库差异：固定 Chromium 开发公钥；Chrome/Edge MV3 下载接管改为暂停、回执确认、取消的单一路径，增加持久化恢复和接管 ID；HTTP 与 Native Messaging 增加能力查询和接管接口；定制默认捕获格式及下载偏好；新增独立行为测试。拓展界面设计复用项目已有的 Apple 规范。修改过的上游源码带有 `Modified for CoolDownloadManager` 声明。
 
 后续同步先比较上述提交与目标上游提交，再将相关变更合入本目录；不要覆盖本项目已有的定制修改。同步后更新来源提交及差异说明。
 
@@ -30,6 +30,8 @@ npm --prefix BrowserExtension run build:firefox
 保留旧 `/add` 协议、Native Messaging host 名称和 Firefox 扩展 ID；上游名称与界面已替换为本项目的中文 Apple 风格界面，原始上游说明见 [README.md](README.md)。Firefox 保留可阻塞请求的原接管路径，下面的暂停与回执流程用于 Chrome/Edge MV3。
 
 拓展界面直接复用项目已有的 [Apple Design](../.agents/skills/apple-design/SKILL.md)，入口见本目录 [AGENTS.md](AGENTS.md)。名称为“酷的下载器浏览器拓展”，文案使用简体中文；工具栏弹窗、三组设置页与两个网页内浮层共用系统明暗配色、字体与状态色，支持减弱动效、减弱透明度和高对比度。网页浮层通过 Shadow DOM 隔离，媒体文字作为纯文本呈现。设置页沿用现有配置字段，打开时不回写默认值，保存失败与连接测试结果在页面内反馈；本次改版不修改桌面端或下载接管协议。Open Artifact 设计稿位于本机用户目录 `~/OpenArtifact/artifacts/browser-extension-apple/`，产物标识为 `open-artifact://artifact/art_0mx7e6eqracce941ff1ee96ce`；运行界面以本目录源码和最新构建为准。
+
+默认开启自动捕获、右键菜单、静默添加、自动开始和发送 Cookie，关闭划词弹窗；最小捕获大小为 500 KB，绕过快捷键为 `Backspace`，忽略网址与 API Key 为空，端口为 15151。默认捕获 32 种格式，完整列表以 `src/configs/Config.ts` 为准。预设用于新安装及缺失或无效的配置字段，升级不会覆盖已有用户设置。
 
 Chrome/Edge 构建通过 manifest 的 `key` 固定本地开发身份，目录位置变化也使用同一 ID：
 
