@@ -1,4 +1,4 @@
-// Modified for CoolDownloadManager: enable alarms for pending download handoff recovery.
+// Modified for CoolDownloadManager: Chinese product metadata and alarms for pending handoff recovery.
 import pkg from "../../package.json";
 import ManifestPermissions = chrome.runtime.ManifestPermissions;
 
@@ -12,7 +12,7 @@ export function getBaseManifest() {
         version: pkg.version,
         homepage_url:pkg.homepage,
         author: pkg.author,
-        default_locale: "en",
+        default_locale: "zh_CN",
         icons: {
             48: icon48,
             96: icon96,
@@ -34,7 +34,7 @@ export function getBaseManifest() {
 
 export function getBrowserActionInfo(){
     return  {
-        default_title: "AB Download Manager",
+        default_title: "酷的下载器浏览器拓展",
         default_popup: "src/entrypoint/BrowserAction/index.html",
     }
 }

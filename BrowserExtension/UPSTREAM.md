@@ -27,9 +27,9 @@ npm --prefix BrowserExtension run build:firefox
 
 ## 当前集成范围
 
-保留上游名称、界面、旧 `/add` 协议、Native Messaging host 名称和 Firefox 扩展 ID；原始使用说明见 [README.md](README.md)。Firefox 保留可阻塞请求的原接管路径，下面的暂停与回执流程用于 Chrome/Edge MV3。
+保留旧 `/add` 协议、Native Messaging host 名称和 Firefox 扩展 ID；上游名称与界面已替换为本项目的中文 Apple 风格界面，原始上游说明见 [README.md](README.md)。Firefox 保留可阻塞请求的原接管路径，下面的暂停与回执流程用于 Chrome/Edge MV3。
 
-拓展界面直接复用项目已有的 [Apple Design](../.agents/skills/apple-design/SKILL.md)，入口见本目录 [AGENTS.md](AGENTS.md)。设计中的名称为“酷的下载器浏览器拓展”，文案使用简体中文；仅调整拓展界面，不修改桌面端或现有下载能力。Open Artifact 设计稿已移至本机用户目录 `~/OpenArtifact/artifacts/browser-extension-apple/`，产物标识为 `open-artifact://artifact/art_0mx7e6eqracce941ff1ee96ce`；设计稿与当前已构建拓展分开，不能把设计交付视为运行界面已经改版。
+拓展界面直接复用项目已有的 [Apple Design](../.agents/skills/apple-design/SKILL.md)，入口见本目录 [AGENTS.md](AGENTS.md)。名称为“酷的下载器浏览器拓展”，文案使用简体中文；工具栏弹窗、三组设置页与两个网页内浮层共用系统明暗配色、字体与状态色，支持减弱动效、减弱透明度和高对比度。网页浮层通过 Shadow DOM 隔离，媒体文字作为纯文本呈现。设置页沿用现有配置字段，打开时不回写默认值，保存失败与连接测试结果在页面内反馈；本次改版不修改桌面端或下载接管协议。Open Artifact 设计稿位于本机用户目录 `~/OpenArtifact/artifacts/browser-extension-apple/`，产物标识为 `open-artifact://artifact/art_0mx7e6eqracce941ff1ee96ce`；运行界面以本目录源码和最新构建为准。
 
 Chrome/Edge 构建通过 manifest 的 `key` 固定本地开发身份，目录位置变化也使用同一 ID：
 

@@ -1,11 +1,11 @@
 {
   "name": "ab-download-manager-browser-integration",
-  "version": "1.5.2",
-  "displayName": "AB Download Manager Browser Integration",
+  "version": "1.5.3",
+  "displayName": "酷的下载器浏览器拓展",
   "author": "AmirHossein Abdolmotallebi",
-  "description": "Download files with AB Download Manager app",
+  "description": "连接酷的下载管理器，自动捕获下载、发送所选链接与网页媒体。",
   "repository": "https://github.com/amir1376/ab-download-manager-browser-integration",
-  "homepage": "https://abdownloadmanager.com",
+  "homepage": "https://github.com/xgblack/cool-download-manager",
   "private": true,
   "license": "Apache-2.0",
   "scripts": {

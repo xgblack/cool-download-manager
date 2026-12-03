@@ -1,232 +1,108 @@
-import React, {ReactNode} from "react";
-import "~/assets/css/styles.css"
-import {BaseViewModel, useViewModel} from "~/base/BaseViewModel";
-import {action, makeObservable, observable} from "mobx";
-import {observer} from "mobx-react-lite"
-import {run} from "~/utils/ScopeFunctions";
-import * as Configs from "~/configs/Config";
+// Modified for CoolDownloadManager: Chinese Apple-style popup, retaining the existing controls and connection command.
+import React, { useEffect, useState } from "react";
+import "~/assets/css/styles.css";
 import browser from "webextension-polyfill";
-import {AppIcon, SettingsIcon} from "~/components/ReactIcons";
-import {sendMessage} from "webext-bridge/popup";
-import {DefinedCommands} from "~/message/Commands";
-import {defineExtensionEntry} from "~/utils/DefineExtensionEntry";
-import {createRoot} from "react-dom/client";
+import { sendMessage } from "webext-bridge/popup";
+import {
+    Brand,
+    ConnectionStatus,
+    Icon,
+    ToggleRow,
+    useExtensionConfig,
+    withConnectionTimeout,
+} from "~/components/ExtensionUi";
+import { DefinedCommands } from "~/message/Commands";
+import { defineExtensionEntry } from "~/utils/DefineExtensionEntry";
+import { createRoot } from "react-dom/client";
 import BrowserActionEntryType from "~/utils/EntryPointTypes/BrowserAction/BrowserActionEntryType";
 
-class BrowserActionViewModel extends BaseViewModel {
-    private readonly keys: string[]
-
-    constructor(initialStates: Configs.Config) {
-        super();
-        makeObservable(this)
-        this.keys = Object.keys(initialStates)
-        this.keys
-            .forEach((k) => {
-                // @ts-ignore
-                this[k] = initialStates[k]
+export function BrowserActionUi() {
+    const { config, save, saveState } = useExtensionConfig();
+    const [connected, setConnected] = useState<boolean | null>(null);
+    const [openError, setOpenError] = useState(false);
+    useEffect(() => {
+        let active = true;
+        withConnectionTimeout(sendMessage(DefinedCommands.IS_APP_REACHABLE, undefined, "background"))
+            .then((value) => {
+                if (active) setConnected(value === true);
             })
-    }
-
-    protected setUp() {
-        Configs.getOnChanged().subscribe((config) => {
-            this.autoCaptureLinks = config.autoCaptureLinks
-            this.popupEnabled = config.popupEnabled
-            this.silentAddDownload = config.silentAddDownload
-        })
-        run(async () => {
-            const isAppReachable = await sendMessage(
-                DefinedCommands.IS_APP_REACHABLE,
-                undefined,
-                "background",
-            )
-            this.setCanReachable(isAppReachable)
-        })
-    }
-
-    @observable
-    popupEnabled!: boolean
-    @observable
-    autoCaptureLinks!: boolean
-    @observable
-    silentAddDownload!: boolean
-
-    @observable
-    canReachable: boolean | null = null
-
-    @action
-    setCanReachable(value: boolean) {
-        this.canReachable = value
-    }
-
-    setAutoCaptureLinks(value: boolean) {
-        Configs.setConfigItem("autoCaptureLinks", value)
-    }
-
-    setPopupEnabled(value: boolean) {
-        Configs.setConfigItem("popupEnabled", value)
-    }
-
-    setSilentAddDownload(value: boolean) {
-        Configs.setConfigItem("silentAddDownload", value)
-    }
-
-}
-
-
-function MoreSettings() {
-    return <OptionItem
-        onClick={() => browser.runtime.openOptionsPage()}
-        left={
-            browser.i18n.getMessage("browser_action_more_settings")
-        }
-        right={
-            <SettingsIcon className="w-6 h-6"/>
-        }
-    />
-
-}
-
-function Header(
-    props: {
-        canReachable: boolean | null
-    }
-) {
-    const reachable = props.canReachable
-    let status = run(() => {
-        const commonStyles = "text-sm "
-        if (reachable === true) {
-            return <div className={commonStyles + "text-green-500"}>
-                {browser.i18n.getMessage("connection_connected")}
+            .catch(() => {
+                if (active) setConnected(false);
+            });
+        return () => {
+            active = false;
+        };
+    }, []);
+    const summary =
+        connected === false
+            ? "请先启动酷的下载管理器，并在客户端开启浏览器集成。"
+            : !config.autoCaptureLinks
+              ? "自动捕获已关闭，仍可使用网页入口或右键菜单发送下载。"
+              : !config.silentAddDownload
+                ? "捕获后会在客户端显示确认窗口，由你确认添加。"
+                : config.silentStartDownload
+                  ? "捕获后直接添加，并按客户端设置开始下载。"
+                  : "捕获后直接添加到下载列表，等待你在客户端开始下载。";
+    return (
+        <main className="cdm-popup">
+            <header>
+                <Brand />
+            </header>
+            <ConnectionStatus connected={connected} />
+            <div className="cdm-popup-controls">
+                <ToggleRow
+                    title="自动捕获下载"
+                    description="将符合规则的下载交给客户端下载"
+                    checked={config.autoCaptureLinks}
+                    onChange={(value) => {
+                        void save("autoCaptureLinks", value);
+                    }}
+                />
+                <ToggleRow
+                    title="网页下载入口"
+                    description="选中链接或发现媒体时显示下载入口"
+                    checked={config.popupEnabled}
+                    onChange={(value) => {
+                        void save("popupEnabled", value);
+                    }}
+                />
+                <ToggleRow
+                    title="静默添加"
+                    description="不弹出确认窗口，直接添加到下载列表"
+                    checked={config.silentAddDownload}
+                    onChange={(value) => {
+                        void save("silentAddDownload", value);
+                    }}
+                />
             </div>
-        } else if (reachable === false) {
-            return <div className={commonStyles + "text-red-500"}>
-                {browser.i18n.getMessage("connection_not_connected")}
+            <div className="cdm-note cdm-popup-summary" aria-live="polite">
+                <Icon name="info" />
+                <span>{summary}</span>
             </div>
-        } else {
-            return <div className={commonStyles + ""}>
-                {browser.i18n.getMessage("connection_checking")}...
-            </div>
-        }
-    })
-
-
-    return <div className="p-4 bg-base-200 flex flex-row items-center">
-        <AppIcon className="w-8 h-8"/>
-        <div className="min-w-[1rem] flex-1"/>
-        <div>
-            <span>{browser.i18n.getMessage("browser_action_popup_title")}</span>
-            {status}
-        </div>
-    </div>
+            {(saveState === "error" || openError) && (
+                <p className="cdm-status cdm-popup-error" role="alert" data-state="error">
+                    {openError ? "无法打开设置，请关闭弹窗后重试。" : "设置未能保存，请重试刚才的操作。"}
+                </p>
+            )}
+            <button
+                type="button"
+                className="cdm-popup-settings"
+                onClick={() => {
+                    browser.runtime.openOptionsPage().catch(() => setOpenError(true));
+                }}
+            >
+                <span>
+                    <Icon name="settings" />
+                    更多设置
+                </span>
+                <Icon name="chevron" />
+            </button>
+        </main>
+    );
 }
-
-const BrowserActionUi: React.FC<{
-    vm: BrowserActionViewModel
-}> = observer((props) => {
-    const vm = useViewModel(() => props.vm)
-    return <div data-theme="dark" className="m-auto w-max">
-        <Header canReachable={vm.canReachable}/>
-        <div className="bg-base-200 shadow">
-            <AutoCaptureSection enabled={vm.autoCaptureLinks} toggle={(v) => vm.setAutoCaptureLinks(v)}/>
-            <EnableSection enabled={vm.popupEnabled} toggle={(v) => vm.setPopupEnabled(v)}/>
-            <SilentAddDownload enabled={vm.silentAddDownload} toggle={(v) => vm.setSilentAddDownload(v)}/>
-            <MoreSettings/>
-        </div>
-    </div>
-})
-
-function Divider() {
-    return <div className="w-full bg-base-content/20 h-px"/>
-}
-
-function OptionItem(
-    props: {
-        left: ReactNode,
-        right: ReactNode,
-        onClick: () => void,
-    }
-) {
-    return <div onClick={props.onClick}
-                className="flex flex-col space-y-4 hover:bg-primary/10 transition-colors select-none px-4 py-4">
-        <div className="flex flex-row items-center">
-            {props.left}
-            <div className="flex-grow min-w-[1rem]"></div>
-            {props.right}
-        </div>
-    </div>
-}
-
-function EnableSection(
-    props: {
-        enabled: boolean,
-        toggle: (v: boolean) => void
-    }
-) {
-    return <OptionItem
-        left={
-            <div>{browser.i18n.getMessage("config_show_popups")}</div>
-        }
-        onClick={
-            () => props.toggle(!props.enabled)
-        }
-        right={
-            <input
-                checked={props.enabled}
-                type="checkbox"
-                className="checkbox"/>
-        }
-    />
-}
-
-function SilentAddDownload(
-    props: {
-        enabled: boolean,
-        toggle: (v: boolean) => void
-    }
-) {
-    return <OptionItem
-        left={
-            <div>{browser.i18n.getMessage("config_silent_add_download")}</div>
-        }
-        onClick={
-            () => props.toggle(!props.enabled)
-        }
-        right={
-            <input
-                checked={props.enabled}
-                type="checkbox"
-                className="checkbox"/>
-        }
-    />
-}
-
-function AutoCaptureSection(
-    props: {
-        enabled: boolean,
-        toggle: (v: boolean) => void
-    }
-) {
-    return <OptionItem
-        onClick={
-            () => props.toggle(!props.enabled)
-        }
-        left={
-            <div>{browser.i18n.getMessage("config_auto_capture_links")}</div>
-        }
-        right={
-            <input checked={props.enabled} type="checkbox"
-                   className="checkbox"/>
-        }
-    />
-}
-
 
 export default defineExtensionEntry()
     .withType(BrowserActionEntryType)
-    .withInit(async (context) => {
-        const vm = new BrowserActionViewModel(context.getLatestConfig())
-        const container = document.getElementById("app")!
-        createRoot(container).render(
-            <BrowserActionUi vm={vm}/>,
-        )
-    })
+    .withInit(async () => {
+        createRoot(document.getElementById("app")!).render(<BrowserActionUi />);
+    });

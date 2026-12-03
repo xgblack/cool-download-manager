@@ -1,9 +1,10 @@
-const website = "https://abdownloadmanager.com"
+// Modified for CoolDownloadManager: point product links to this project.
+const website = "https://github.com/xgblack/cool-download-manager"
 export default {
     packageName: "com.abdownloadmanager",
     defaultPort: 15151,
     website: website,
-    downloadAppUrl: `${website}/#download`,
-    repository: "https://github.com/amir1376/ab-download-manager",
+    downloadAppUrl: `${website}/releases`,
+    repository: website,
     authHeaderName: "X-Api-Key"
 }

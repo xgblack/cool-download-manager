@@ -1,821 +1,676 @@
-import React, {ReactNode, useEffect, useMemo, useState} from "react";
-import "~/assets/css/styles.css"
-import {EventAwareViewModel, useViewModel} from "~/base/BaseViewModel";
-import {makeObservable, observable} from "mobx";
-import {observer} from "mobx-react-lite"
-import {run} from "~/utils/ScopeFunctions";
-import * as Configs from "~/configs/Config";
-import {Config, configKeys, getDefaultConfig} from "~/configs/Config";
-import {constraintIn} from "~/utils/NumberUtils";
-import {AppIcon, SettingsIcon} from "~/components/ReactIcons";
-import {sendMessage} from "webext-bridge/options"
-import {arrayEquals} from "~/utils/ArrayUtils";
-import browser from "webextension-polyfill";
-import Constants from "~/utils/Constants";
-import classNames from "classnames";
-import {isBlank} from "~/utils/StringUtils";
-import AutoGrowingTextarea from "~/optionsui/AutoGrowingTextarea";
-import {DefinedCommands} from "~/message/Commands";
-import {Nullable, WithSetters} from "~/utils/Types";
-import {defineExtensionEntry} from "~/utils/DefineExtensionEntry";
-import {createRoot} from "react-dom/client";
+// Modified for CoolDownloadManager: Chinese Apple-style settings over the existing configuration and backend commands.
+import React, { useEffect, useRef, useState } from "react";
+import "~/assets/css/styles.css";
+import { getDefaultConfig, MAX_ALLOWED_PORT, MIN_ALLOWED_PORT, Config } from "~/configs/Config";
+import { Brand, Icon, ToggleRow, useExtensionConfig, withConnectionTimeout } from "~/components/ExtensionUi";
+import { sendMessage } from "webext-bridge/options";
+import { DefinedCommands } from "~/message/Commands";
+import { defineExtensionEntry } from "~/utils/DefineExtensionEntry";
+import { createRoot } from "react-dom/client";
 import OptionUiEntryType from "~/utils/EntryPointTypes/OptionUi/OptionUiEntryType";
-import {isModifierKey, normalizeShortcut, parseShortcut} from "~/utils/Shortcut";
-import {isMac} from "~/utils/platform/Platform";
+import { isModifierKey, normalizeShortcut, parseShortcut } from "~/utils/Shortcut";
+import { isMac } from "~/utils/platform/Platform";
+import Constants from "~/utils/Constants";
 
-class ToolsViewModelEvent {
+type Section = "capture" | "behavior" | "connection";
+type Save = <K extends keyof Config>(key: K, value: Config[K]) => Promise<boolean>;
+const sections = [
+    { id: "capture", title: "自动捕获", icon: "capture", description: "让需要的下载，顺手交给酷的下载器。" },
+    { id: "behavior", title: "下载行为", icon: "download", description: "先确认，还是直接开始，由你决定。" },
+    {
+        id: "connection",
+        title: "客户端连接",
+        icon: "connection",
+        description: "保持拓展与酷的下载管理器之间的通信。",
+    },
+] as const;
+function currentSection(): Section {
+    const hash = location.hash.slice(1);
+    return sections.some((section) => section.id === hash) ? (hash as Section) : "capture";
 }
-
-class PortTestResult extends ToolsViewModelEvent {
-    constructor(
-        public port: number,
-        public isSuccess: boolean,
-        public message: Nullable<string> = null
-    ) {
-        super();
-    }
-}
-
-type ConfigsWithSomeSetters = Omit<WithSetters<Configs.Config>,
-    | "setAllowPassDownloadIfAppNotRespond"
-    | "setCloseNewTabIfItWasCaptured"
-    | "setBypassShortcut"
->
-
-class ToolsViewModel extends EventAwareViewModel<ToolsViewModelEvent> implements ConfigsWithSomeSetters {
-
-    constructor(initialStates: Configs.Config) {
-        super();
-        makeObservable(this)
-        configKeys.forEach((k) => {
-            this.setConfigItem(k, initialStates[k])
-        })
-    }
-
-    readonly defaultConfig = getDefaultConfig();
-
-    private setConfigItem<K extends keyof Config>(key: K, value: Config[K]) {
-        (this as Config)[key] = value
-    }
-
-    protected setUp() {
-        Configs.getOnChanged().subscribe((config) => {
-            configKeys.forEach((k) => {
-                this.setConfigItem(k, config[k])
-            })
-        })
-        this.testNativeMessaging()
-    }
-
-    @observable
-    popupEnabled!: boolean
-
-    @observable
-    contextMenuEnabled!: boolean
-
-    @observable
-    autoCaptureLinks!: boolean
-
-    @observable
-    silentAddDownload!: boolean
-    @observable
-    silentStartDownload!: boolean
-
-    @observable
-    port!: number
-
-    @observable
-    apiKey!: string
-
-    @observable
-    sendHeaders!: boolean
-
-    @observable
-    registeredFileTypes!: string[]
-
-    @observable
-    blacklistedUrls!: string[]
-
-    @observable
-    allowPassDownloadIfAppNotRespond!: boolean
-
-    @observable
-    closeNewTabIfItWasCaptured!: boolean
-
-    @observable
-    captureFileSizeMinimumKb!: number
-
-    @observable
-    bypassShortcut!: string
-
-    setAutoCaptureLinks(value: boolean) {
-        Configs.setConfigItem("autoCaptureLinks", value)
-    }
-
-    setRegisteredFileTypes(types: string[]) {
-        Configs.setConfigItem("registeredFileTypes", [...new Set(types)])
-    }
-
-    setBlacklistedUrls(blacklistedUrls: string[]) {
-        Configs.setConfigItem("blacklistedUrls", [...new Set(blacklistedUrls)])
-    }
-
-    setCaptureFileSizeMinimumKb(value: number) {
-        Configs.setConfigItem("captureFileSizeMinimumKb", value)
-    }
-
-    setShortCut(value: string) {
-        Configs.setConfigItem("bypassShortcut", value)
-    }
-
-    setPopupEnabled(value: boolean) {
-        Configs.setConfigItem("popupEnabled", value)
-    }
-
-    setContextMenuEnabled(value: boolean) {
-        Configs.setConfigItem("contextMenuEnabled", value)
-    }
-
-    setSilentAddDownload(value: boolean) {
-        Configs.setConfigItem("silentAddDownload", value)
-    }
-
-    setSilentStartDownload(value: boolean) {
-        Configs.setConfigItem("silentStartDownload", value)
-    }
-
-    setPort(value: number) {
-        Configs.setConfigItem("port", value)
-    }
-
-    setApiKey(value: string) {
-        Configs.setConfigItem("apiKey", value)
-    }
-
-    setSendHeaders(value: boolean) {
-        Configs.setConfigItem("sendHeaders", value)
-    }
-
-    @observable
-    nativeMessagingAvailable: boolean | null = null
-
-    testNativeMessaging() {
-        run(async () => {
-            const result = await sendMessage(DefinedCommands.TEST_NATIVE_MESSAGING, undefined, "background")
-            if (typeof result === "boolean") {
-                this.nativeMessagingAvailable = result
-            } else {
-                console.log("there is no valid result for ping")
-            }
-        })
-    }
-
-    testHttpPort() {
-        run(async () => {
-            const port = this.port
-            const result = await sendMessage(DefinedCommands.TEST_HTTP_PORT, port, "background")
-            if (typeof result === "boolean") {
-                this.onEvent(new PortTestResult(
-                    port, result
-                ))
-            } else {
-                console.log("there is no valid result for ping")
-            }
-        })
-    }
-
-}
-
-
-const App: React.FC<{
-    vm: ToolsViewModel
-}> = observer((props) => {
-    const vm = useViewModel(() => props.vm)
-    useEffect(() => {
-        const listener = (event: ToolsViewModelEvent) => {
-            if (event instanceof PortTestResult) {
-                let str = ""
-                if (event.isSuccess) {
-                    str += browser.i18n.getMessage(
-                        "config_port_connection_success",
-                        [`${event.port}`]
-                    )
-                } else {
-                    str += browser.i18n.getMessage(
-                        "config_port_connection_fail",
-                        [`${event.port}`]
-                    )
-                    if (event.message) {
-                        str += `\n${event.message}`
-                    }
-                }
-                alert(str)
-            }
-        }
-        vm.addEventListener(listener)
-        return () => vm.removeEventListener(listener)
-    });
-    return <div data-theme="dark" className="w-96 m-auto">
-        <Header/>
-        <SettingsSection vm={vm}/>
-        <Footer/>
-    </div>
-})
-
-function Header() {
-    return <div className="p-4 flex flex-col justify-center items-center space-y-4">
-        <AppIcon className="w-16 h-16"/>
-        <span>{browser.i18n.getMessage("option_ui_title")}</span>
-    </div>
-}
-
-function Footer() {
-    return <div className="p-4 flex flex-col justify-center items-center space-y-4">
-        <span className="">
-            {browser.i18n.getMessage("note_about_app_must_be_installed_first")}
-            {" "}<a target="_blank"
-                    className="link link-primary"
-                    href={Constants.downloadAppUrl}>
-            {<span>{browser.i18n.getMessage("download_abdm_app")
-            }</span>}
+function UtilityLinks() {
+    return (
+        <footer className="cdm-utility">
+            <a href={Constants.downloadAppUrl} target="_blank" rel="noreferrer">
+                下载客户端 <Icon name="external" />
             </a>
-        </span>
-        <Divider/>
-        <div>
-            <span>❤️ | </span>
-            <span>{browser.i18n.getMessage("support_by_rating")}</span>
-        </div>
-        <Divider/>
-        <div className="flex flex-row flex-wrap space-x-4">
-            <a target="_blank" className="link link-primary"
-               href={Constants.website}>{browser.i18n.getMessage("project_website")}</a>
-            <a target="_blank" className="link link-primary"
-               href={Constants.repository}>{browser.i18n.getMessage("project_source_code")}</a>
-        </div>
-    </div>
-}
-
-const SettingsSection: React.FC<{ vm: ToolsViewModel }> = observer((props) => {
-    const vm = props.vm
-    return <div className="bg-base-200">
-        <div className="p-4 flex flex-row flex-nowrap items-center space-x-4">
-            <SettingsIcon className="w-8 h-8"/>
-            <span>{browser.i18n.getMessage("settings")}</span>
-        </div>
-
-        <div className="p-4 bg-base-200 shadow">
-            <AutoCaptureSection
-                value={vm.autoCaptureLinks}
-                toggle={(v) => vm.setAutoCaptureLinks(v)}
-                fileTypes={vm.registeredFileTypes}
-                defaultFileTypes={vm.defaultConfig.registeredFileTypes}
-                blacklistedUrls={vm.blacklistedUrls}
-                defaultBlacklistedUrls={vm.defaultConfig.blacklistedUrls}
-                setFileTypes={types => vm.setRegisteredFileTypes(types)}
-                setBlacklistedUrls={urls => vm.setBlacklistedUrls(urls)}
-                captureFileSizeMinimumKb={vm.captureFileSizeMinimumKb}
-                setCaptureFileSizeMinimumKb={(v) => vm.setCaptureFileSizeMinimumKb(v)}
-                bypassShortcut={vm.bypassShortcut}
-                defaultBypassShortcut={vm.defaultConfig.bypassShortcut}
-                setBypassShortcut={(v) => vm.setShortCut(v)}
-            />
-            <Divider/>
-            <ShowPopupSection value={vm.popupEnabled} toggle={(v) => vm.setPopupEnabled(v)}/>
-            <Divider/>
-            <ContextMenuEnabledSection value={vm.contextMenuEnabled} toggle={(v) => vm.setContextMenuEnabled(v)}/>
-            <Divider/>
-            <SilentDownloadSection
-                silentAddEnabled={vm.silentAddDownload}
-                setSilentAddEnabled={(v) => vm.setSilentAddDownload(v)}
-                silentStartEnabled={vm.silentStartDownload}
-                setSilentStartEnabled={(v) => vm.setSilentStartDownload(v)}
-            />
-            <Divider/>
-            <NativeMessagingSection
-                isNativeMessagingAvailable={vm.nativeMessagingAvailable}
-            />
-            <Divider/>
-            <HttpApiSection
-                port={vm.port}
-                setPort={(p) => vm.setPort(p)}
-                apiKey={vm.apiKey}
-                setApiKey={(p) => vm.setApiKey(p)}
-                onRequestTestPort={() => vm.testHttpPort()}
-            />
-            <Divider/>
-            <SendCookiesSection enabled={vm.sendHeaders} toggle={(v) => vm.setSendHeaders(v)}/>
-        </div>
-    </div>
-})
-
-function Divider() {
-    return <div className="w-full bg-base-content/20 h-px my-4"/>
-}
-
-function OptionItem(
-    props: {
-        title: ReactNode,
-        toggle: ReactNode,
-        description: ReactNode,
-        enabled?: boolean,
-        className?: string,
-    }
-) {
-    const enabled = props.enabled ?? true
-    const className = props.className ?? ""
-    return <div className={className}>
-        <div className={
-            classNames(
-                "flex flex-col space-y-4",
-                enabled ? "" : "cursor-not-allowed opacity-50",
-            )
-        }>
-            <div className="flex flex-row items-center">
-                {props.title}
-                <div className="flex-grow"></div>
-                {props.toggle}
+            <div className="cdm-utility-links">
+                <a href={Constants.website} target="_blank" rel="noreferrer">
+                    项目主页
+                </a>
+                <a href={Constants.repository} target="_blank" rel="noreferrer">
+                    源代码
+                </a>
             </div>
-            <div className="opacity-80">
-                {props.description}
-            </div>
-        </div>
-    </div>
+            <a
+                href="https://chromewebstore.google.com/detail/bbobopahenonfdgjgaleledndnnfhooj/reviews"
+                target="_blank"
+                rel="noreferrer"
+            >
+                评价上游拓展
+            </a>
+            <p className="cdm-utility-name">酷的下载器浏览器拓展</p>
+        </footer>
+    );
 }
-
-function ShowPopupSection(
-    props: {
-        value: boolean,
-        toggle: (v: boolean) => void
-    }
-) {
-    return <OptionItem
-        title={
-            <div>{browser.i18n.getMessage("config_show_popups")}</div>
-        }
-        toggle={
-            <input checked={props.value} onChange={event => props.toggle(event.target.checked)} type="checkbox"
-                   className="checkbox"/>
-        }
-        description={
-            <div>{browser.i18n.getMessage("config_show_popups_description")}</div>
-        }
-    />
-}
-
-function ContextMenuEnabledSection(
-    props: {
-        value: boolean,
-        toggle: (v: boolean) => void
-    }
-) {
-    return <OptionItem
-        title={
-            <div>{browser.i18n.getMessage("config_context_menu")}</div>
-        }
-        toggle={
-            <input checked={props.value} onChange={event => props.toggle(event.target.checked)} type="checkbox"
-                   className="checkbox"/>
-        }
-        description={
-            <div>{browser.i18n.getMessage("config_context_menu_description")}</div>
-        }
-    />
-}
-
-function SilentDownloadSection(
-    props: {
-        silentAddEnabled: boolean,
-        silentStartEnabled: boolean,
-        setSilentAddEnabled: (v: boolean) => void,
-        setSilentStartEnabled: (v: boolean) => void,
-    }
-) {
-    return <div>
-        <OptionItem
-            title={
-                <div>{browser.i18n.getMessage("config_silent_add_download")}</div>
-            }
-            toggle={
-                <input checked={props.silentAddEnabled}
-                       onChange={event => props.setSilentAddEnabled(event.target.checked)} type="checkbox"
-                       className="checkbox"/>
-            }
-            description={
-                <div>{browser.i18n.getMessage("config_silent_add_download_description")}</div>
-            }
-        />
-        <OptionItem
-            className="px-4 pt-4"
-            enabled={props.silentAddEnabled}
-            title={
-                <div>{browser.i18n.getMessage("config_silent_start_download")}</div>
-            }
-            toggle={
-                <input
-                    checked={props.silentStartEnabled}
-                    onChange={event => {
-                        if (!props.silentAddEnabled) {
-                            return
-                        }
-                        props.setSilentStartEnabled(event.target.checked)
-                    }}
-                    type="checkbox"
-                    className={classNames(
-                        "checkbox",
-                        !props.silentAddEnabled && "input-disabled"
-                    )}
-                />
-            }
-            description={
-                <div>{browser.i18n.getMessage("config_silent_start_download_description")}</div>
-            }
-        />
-    </div>
-}
-
-function AutoCaptureSection(
-    props: {
-        value: boolean,
-        toggle: (v: boolean) => void,
-        fileTypes: string[]
-        setFileTypes: (fileTypes: string[]) => void,
-        defaultFileTypes: string[],
-
-        blacklistedUrls: string[]
-        setBlacklistedUrls: (urls: string[]) => void,
-        defaultBlacklistedUrls: string[],
-        captureFileSizeMinimumKb: number,
-        setCaptureFileSizeMinimumKb: (n: number) => void,
-        bypassShortcut: string,
-        defaultBypassShortcut: string,
-        setBypassShortcut: (s: string) => void,
-    }
-) {
-    const [fileTypesString, setFileTypesString] = useState<string>(() => {
-        return props.fileTypes.join(" ")
-    })
-    const canBeResetTypes = useMemo(() => {
-        return !arrayEquals(props.defaultFileTypes, props.fileTypes)
-    }, [props.fileTypes])
+export function OptionUi() {
+    const { config, save, saveState } = useExtensionConfig();
+    const [section, setSection] = useState<Section>(currentSection);
+    const [narrow, setNarrow] = useState(() => matchMedia("(max-width: 760px)").matches);
+    const heading = useRef<HTMLHeadingElement>(null);
     useEffect(() => {
-        props.setFileTypes(
-            fileTypesString
-                .split(" ")
-                .filter(l => !isBlank(l))
-        )
-    }, [fileTypesString]);
-    useEffect(() => {
-        setFileTypesString(props.fileTypes.join(" "))
-    }, [canBeResetTypes]);
-
-    const [urlsString, setUrlsString] = useState<string>("")
-    const canBeResetBlacklistedUrls = useMemo(() => {
-        return !arrayEquals(props.defaultBlacklistedUrls, props.blacklistedUrls)
-    }, [props.blacklistedUrls])
-    useEffect(() => {
-        props.setBlacklistedUrls(
-            urlsString
-                .split("\n")
-                .filter(l => !isBlank(l))
-        )
-    }, [urlsString]);
-    useEffect(() => {
-        setUrlsString(props.blacklistedUrls.join("\n"))
-    }, [canBeResetBlacklistedUrls]);
-
-    return <OptionItem
-        title={
-            <div>{browser.i18n.getMessage("config_auto_capture_links")}</div>
-        }
-        toggle={
-            <input checked={props.value} onChange={event => props.toggle(event.target.checked)} type="checkbox"
-                   className="checkbox"/>
-        }
-        description={
-            <div className="flex flex-col">
-                <div>{browser.i18n.getMessage("config_auto_capture_links_description")}</div>
-                <div className="mt-2"/>
-                <AutoGrowingTextarea
-                    className="textarea"
-                    value={fileTypesString}
-                    onChange={(event) => {
-                        setFileTypesString(event.target.value.toLowerCase())
-                    }}
-                />
-                {
-                    canBeResetTypes && (
-                        <div
-                            onClick={() => props.setFileTypes(props.defaultFileTypes)}
-                            className="link">
-                            {browser.i18n.getMessage("reset_to_default")}
-                        </div>
-                    )
-                }
-                <div className="mt-2"/>
-                <div>{browser.i18n.getMessage("config_auto_capture_links_file_extensions_description")}</div>
-                <div className="mt-3"/>
-                <div>Ignored Url patterns</div>
-                <div className="mt-2"/>
-                <AutoGrowingTextarea
-                    className="textarea"
-                    value={urlsString}
-                    onChange={(event) => {
-                        setUrlsString(event.target.value)
-                    }}
-                />
-                {
-                    canBeResetBlacklistedUrls && (
-                        <div
-                            onClick={() => props.setBlacklistedUrls(props.defaultBlacklistedUrls)}
-                            className="link">
-                            {browser.i18n.getMessage("reset_to_default")}
-                        </div>
-                    )
-                }
-                <div className="mt-2"/>
-                <div>{browser.i18n.getMessage("config_blacklisted_urls_description")}</div>
-                <div className="mt-3"/>
-                <div className="flex flex-col space-y-2">
-                    <label>{browser.i18n.getMessage("config_capture_file_size_limit_kb")}</label>
-                    <div className="flex items-center space-x-2">
-                        <select
-                            value={props.captureFileSizeMinimumKb}
-                            onChange={(e) => props.setCaptureFileSizeMinimumKb(Number(e.target.value))}
-                            className="select select-sm flex-1"
+        const onHash = () => {
+            setSection(currentSection());
+            requestAnimationFrame(() => heading.current?.focus());
+        };
+        const media = matchMedia("(max-width: 760px)");
+        const onWidth = () => setNarrow(media.matches);
+        window.addEventListener("hashchange", onHash);
+        media.addEventListener("change", onWidth);
+        return () => {
+            window.removeEventListener("hashchange", onHash);
+            media.removeEventListener("change", onWidth);
+        };
+    }, []);
+    const active = sections.find((item) => item.id === section)!;
+    return (
+        <div className="cdm-settings">
+            <aside className="cdm-sidebar">
+                <Brand compact />
+                <nav className="cdm-nav" aria-label="设置分区">
+                    {sections.map((item) => (
+                        <a
+                            href={`#${item.id}`}
+                            key={item.id}
+                            aria-current={section === item.id ? "page" : undefined}
                         >
-                            <option value={0}>Custom / No limit</option>
-                            <option value={102400}>100 MB</option>
-                            <option value={512000}>500 MB</option>
-                            <option value={1048576}>1 GB</option>
-                        </select>
-                    </div>
-                    <div className="flex items-center space-x-2">
-                        <label className="text-sm">Custom value:</label>
-                        <input
-                            type="number"
-                            min={0}
-                            placeholder="Enter KB"
-                            value={props.captureFileSizeMinimumKb}
-                            onChange={(e) => props.setCaptureFileSizeMinimumKb(Number(e.target.value || 0))}
-                            className="input input-sm w-40"
-                        />
-                        <span className="text-xs text-muted">KB</span>
+                            <Icon name={item.icon} />
+                            <span>{item.title}</span>
+                        </a>
+                    ))}
+                </nav>
+                {!narrow && <UtilityLinks />}
+            </aside>
+            <main className="cdm-settings-main">
+                <div className="cdm-settings-content">
+                    <header className="cdm-page-header">
+                        <h1 ref={heading} tabIndex={-1}>
+                            {active.title}
+                        </h1>
+                        <p>{active.description}</p>
+                    </header>
+                    {saveState === "error" && (
+                        <p role="alert" className="cdm-status cdm-settings-error" data-state="error">
+                            有设置未能保存，请重试未保存的更改。
+                        </p>
+                    )}
+                    {section === "capture" && <CaptureSettings config={config} save={save} />}
+                    {section === "behavior" && <BehaviorSettings config={config} save={save} />}
+                    {section === "connection" && <ConnectionSettings config={config} save={save} />}
+                    <div className="cdm-status cdm-save-status" role="status" data-state={saveState}>
+                        <Icon name={saveState === "error" ? "info" : "check"} />
+                        <span>
+                            {saveState === "saving"
+                                ? "正在保存更改…"
+                                : saveState === "saved"
+                                  ? "更改已保存"
+                                  : saveState === "error"
+                                    ? "有更改未保存"
+                                    : "更改会自动保存"}
+                        </span>
                     </div>
                 </div>
-                <div className="mt-2"/>
-                <div className="flex flex-col space-y-2">
-                    <label>{browser.i18n.getMessage("config_bypass_shortcut")}</label>
-                    <ShortcutCapture
-                        value={props.bypassShortcut}
-                        defaultValue={props.defaultBypassShortcut}
-                        onChange={props.setBypassShortcut}
-                    />
-                </div>
-                <div>{browser.i18n.getMessage("config_bypass_shortcut_description")}</div>
-            </div>
-        }
-    />
+            </main>
+            {narrow && <UtilityLinks />}
+        </div>
+    );
 }
 
-function ShortcutCapture(
-    props: {
-        value: string,
-        defaultValue?: string,
-        onChange: (shortcut: string) => void,
-        className?: string,
+function ArrayField({
+    id,
+    label,
+    value,
+    defaults,
+    help,
+    placeholder,
+    onSave,
+    multiline = false,
+}: {
+    id: string;
+    label: string;
+    value: string[];
+    defaults: string[];
+    help: string;
+    placeholder?: string;
+    onSave: (value: string[]) => Promise<boolean>;
+    multiline?: boolean;
+}) {
+    const [draft, setDraft] = useState(() => value.join(multiline ? "\n" : " "));
+    const editing = useRef(false);
+    useEffect(() => {
+        if (!editing.current) setDraft(value.join(multiline ? "\n" : " "));
+    }, [value, multiline]);
+    const isDefault = JSON.stringify(value) === JSON.stringify(defaults);
+    function parse(text: string) {
+        return [
+            ...new Set(
+                multiline
+                    ? text
+                          .split(/\r?\n/)
+                          .map((line) => line.trim())
+                          .filter(Boolean)
+                    : text
+                          .toLowerCase()
+                          .split(/\s+/)
+                          .map((type) => type.replace(/^\./, ""))
+                          .filter(Boolean),
+            ),
+        ];
     }
-) {
-    const [isCapturing, setIsCapturing] = useState(false)
-    const [heldModifiers, setHeldModifiers] = useState<string[]>([])
-    const canBeReset = useMemo(() => {
-        return props.defaultValue !== undefined && props.defaultValue !== props.value
-    }, [props.defaultValue, props.value])
-    // ctrl+click is the secondary click on mac, the click never reaches the page
-    const isUnusableOnMac = useMemo(() => {
-        return isMac() && parseShortcut(props.value).includes("Control")
-    }, [props.value])
-
-    function stopCapturing(target: EventTarget | null) {
-        setHeldModifiers([])
-        setIsCapturing(false)
-        ;(target as HTMLElement | null)?.blur()
-    }
-
-    function modifiersOf(e: React.KeyboardEvent): string[] {
-        const modifiers: string[] = []
-        if (e.ctrlKey) modifiers.push("Control")
-        if (e.altKey) modifiers.push("Alt")
-        if (e.shiftKey) modifiers.push("Shift")
-        if (e.metaKey) modifiers.push("Meta")
-        return modifiers
-    }
-
-    return <div className="flex flex-col space-y-2">
-        <div className="flex items-center space-x-2">
-            <input
-                type="text"
-                readOnly
-                value={isCapturing ? normalizeShortcut(heldModifiers) : props.value}
-                placeholder={
-                    isCapturing
-                        ? browser.i18n.getMessage("config_press_a_key")
-                        : props.value
-                }
-                onFocus={() => setIsCapturing(true)}
-                onBlur={() => {
-                    setHeldModifiers([])
-                    setIsCapturing(false)
+    return (
+        <section className="cdm-section">
+            <div className="cdm-field-heading">
+                <label className="cdm-label" htmlFor={id}>
+                    {label}
+                </label>
+                <button
+                    className="cdm-link-button"
+                    type="button"
+                    disabled={isDefault}
+                    onClick={() => {
+                        setDraft(defaults.join(multiline ? "\n" : " "));
+                        void onSave(defaults);
+                    }}
+                >
+                    恢复默认
+                </button>
+            </div>
+            <textarea
+                id={id}
+                className="cdm-field"
+                value={draft}
+                placeholder={placeholder}
+                rows={multiline ? 3 : 2}
+                spellCheck={false}
+                autoCapitalize="off"
+                aria-describedby={`${id}-help`}
+                onFocus={() => {
+                    editing.current = true;
                 }}
+                onChange={(event) => {
+                    setDraft(event.target.value);
+                    void onSave(parse(event.target.value));
+                }}
+                onBlur={() => {
+                    editing.current = false;
+                }}
+            />
+            <p className="cdm-help" id={`${id}-help`}>
+                {help}
+            </p>
+        </section>
+    );
+}
+function CaptureSettings({ config, save }: { config: Config; save: Save }) {
+    const defaults = getDefaultConfig();
+    const [minimum, setMinimum] = useState(String(config.captureFileSizeMinimumKb));
+    const [minimumError, setMinimumError] = useState(false);
+    const minimumEditing = useRef(false);
+    useEffect(() => {
+        if (!minimumEditing.current) setMinimum(String(config.captureFileSizeMinimumKb));
+    }, [config.captureFileSizeMinimumKb]);
+    function changeMinimum(raw: string) {
+        setMinimum(raw);
+        const value = Number(raw);
+        const invalid = raw.trim() === "" || !Number.isSafeInteger(value) || value < 0;
+        setMinimumError(invalid);
+        if (!invalid) void save("captureFileSizeMinimumKb", value);
+    }
+    const preset = [102400, 512000, 1048576].includes(config.captureFileSizeMinimumKb)
+        ? String(config.captureFileSizeMinimumKb)
+        : "custom";
+    return (
+        <>
+            <ToggleRow
+                title="自动捕获下载"
+                description="只接管符合下方规则的下载"
+                checked={config.autoCaptureLinks}
+                onChange={(v) => {
+                    void save("autoCaptureLinks", v);
+                }}
+            />
+            <ArrayField
+                id="file-types"
+                label="捕获文件类型"
+                value={config.registeredFileTypes}
+                defaults={defaults.registeredFileTypes}
+                help="多个类型用空格或换行分隔，无需输入圆点。"
+                onSave={(v) => save("registeredFileTypes", v)}
+            />
+            <ArrayField
+                id="excluded-sites"
+                label="不捕获的网站"
+                value={config.blacklistedUrls}
+                defaults={defaults.blacklistedUrls}
+                placeholder="例如：*://example.com/*"
+                help="每行一条网址规则，支持通配符 *。这些网站的下载会留在浏览器。"
+                multiline
+                onSave={(v) => save("blacklistedUrls", v)}
+            />
+            <div className="cdm-grid-fields">
+                <div>
+                    <label className="cdm-label" htmlFor="minimum-preset">
+                        最小捕获文件大小
+                    </label>
+                    <select
+                        id="minimum-preset"
+                        className="cdm-field cdm-preset"
+                        value={preset}
+                        onChange={(e) => changeMinimum(e.target.value === "custom" ? "0" : e.target.value)}
+                    >
+                        <option value="custom">自定义 / 不限制</option>
+                        <option value="102400">100 MB</option>
+                        <option value="512000">500 MB</option>
+                        <option value="1048576">1 GB</option>
+                    </select>
+                    <div className="cdm-input-with-unit">
+                        <input
+                            id="minimum-size"
+                            className="cdm-field"
+                            type="number"
+                            min="0"
+                            step="1"
+                            aria-label="最小捕获文件大小，自定义 KB"
+                            aria-invalid={minimumError}
+                            aria-describedby="minimum-help"
+                            value={minimum}
+                            onFocus={() => {
+                                minimumEditing.current = true;
+                            }}
+                            onBlur={() => {
+                                minimumEditing.current = false;
+                            }}
+                            onChange={(e) => changeMinimum(e.target.value)}
+                        />
+                        <span>KB</span>
+                    </div>
+                    <p id="minimum-help" className={`cdm-help ${minimumError ? "cdm-error" : ""}`}>
+                        {minimumError ? "请输入大于或等于 0 的整数。" : "0 表示不限制文件大小"}
+                    </p>
+                </div>
+                <ShortcutCapture
+                    value={config.bypassShortcut}
+                    defaultValue={defaults.bypassShortcut}
+                    onChange={(v) => {
+                        void save("bypassShortcut", v);
+                    }}
+                />
+            </div>
+            <section className="cdm-section">
+                <h2>网页与菜单</h2>
+                <ToggleRow
+                    title="网页下载入口"
+                    description="选中链接或检测到媒体时显示浮层"
+                    checked={config.popupEnabled}
+                    onChange={(v) => {
+                        void save("popupEnabled", v);
+                    }}
+                />
+                <ToggleRow
+                    title="右键菜单"
+                    description="在浏览器右键菜单中提供下载命令"
+                    checked={config.contextMenuEnabled}
+                    onChange={(v) => {
+                        void save("contextMenuEnabled", v);
+                    }}
+                />
+            </section>
+        </>
+    );
+}
+function shortcutDisplay(shortcut: string) {
+    const names: Record<string, string> = {
+        Backspace: "退格键 ⌫",
+        Delete: "删除键 ⌦",
+        Control: "Control ⌃",
+        Alt: isMac() ? "Option ⌥" : "Alt",
+        Shift: "Shift ⇧",
+        Meta: isMac() ? "Command ⌘" : "Windows",
+        Space: "空格键",
+        Enter: "回车键 ↩",
+        ArrowUp: "上方向键 ↑",
+        ArrowDown: "下方向键 ↓",
+        ArrowLeft: "左方向键 ←",
+        ArrowRight: "右方向键 →",
+    };
+    return parseShortcut(shortcut)
+        .map((key) => names[key] ?? key)
+        .join(" + ");
+}
+function ShortcutCapture({
+    value,
+    defaultValue,
+    onChange,
+}: {
+    value: string;
+    defaultValue: string;
+    onChange: (value: string) => void;
+}) {
+    const [capturing, setCapturing] = useState(false);
+    const [modifiers, setModifiers] = useState<string[]>([]);
+    function end() {
+        setCapturing(false);
+        setModifiers([]);
+    }
+    return (
+        <div>
+            <label className="cdm-label" htmlFor="bypass-shortcut">
+                临时绕过捕获
+            </label>
+            <input
+                id="bypass-shortcut"
+                className="cdm-field"
+                readOnly
+                value={capturing ? shortcutDisplay(normalizeShortcut(modifiers)) : shortcutDisplay(value)}
+                placeholder="请按快捷键"
+                aria-describedby="shortcut-help"
+                onFocus={() => setCapturing(true)}
+                onBlur={end}
                 onKeyDown={(e) => {
-                    // tab is left alone, it is the only way out of the field with the keyboard
                     if (e.key === "Tab") {
-                        stopCapturing(null)
-                        return
+                        end();
+                        return;
                     }
-                    e.preventDefault()
-                    e.stopPropagation()
-                    // escape cancels and keeps the previous shortcut
+                    e.preventDefault();
+                    e.stopPropagation();
                     if (e.key === "Escape") {
-                        stopCapturing(e.target)
-                        return
+                        end();
+                        e.currentTarget.blur();
+                        return;
                     }
-                    const modifiers = modifiersOf(e)
+                    const held = [
+                        e.ctrlKey && "Control",
+                        e.altKey && "Alt",
+                        e.shiftKey && "Shift",
+                        e.metaKey && "Meta",
+                    ].filter(Boolean) as string[];
                     if (isModifierKey(e.key)) {
-                        setHeldModifiers(modifiers)
-                        return
+                        setModifiers(held);
+                        return;
                     }
-                    props.onChange(normalizeShortcut([...modifiers, e.key]))
-                    stopCapturing(e.target)
+                    onChange(normalizeShortcut([...held, e.key]));
+                    end();
+                    e.currentTarget.blur();
                 }}
                 onKeyUp={(e) => {
-                    // a shortcut made only of modifiers is taken when the first one is released
-                    if (!isCapturing || heldModifiers.length === 0) {
-                        return
+                    if (capturing && modifiers.length) {
+                        e.preventDefault();
+                        onChange(normalizeShortcut(modifiers));
+                        end();
+                        e.currentTarget.blur();
                     }
-                    e.preventDefault()
-                    props.onChange(normalizeShortcut(heldModifiers))
-                    stopCapturing(e.target)
                 }}
-                className={classNames(
-                    "input input-sm flex-1 cursor-pointer select-none",
-                    isCapturing && "input-primary ring-2 ring-primary",
-                    props.className
-                )}
             />
+            <p className="cdm-help" id="shortcut-help">
+                {capturing ? "请按组合键，按 Esc 取消。" : "点击后按键设置；下载时按住该键或组合键。"}
+            </p>
+            {isMac() && parseShortcut(value).includes("Control") && (
+                <p className="cdm-help" style={{ color: "var(--cdm-warning)" }}>
+                    macOS 的 Control + 单击会打开右键菜单，建议使用其他组合键。
+                </p>
+            )}
+            <button
+                className="cdm-link-button"
+                type="button"
+                disabled={value === defaultValue}
+                onClick={() => {
+                    end();
+                    onChange(defaultValue);
+                }}
+            >
+                恢复默认快捷键
+            </button>
         </div>
-        {
-            isUnusableOnMac && (
-                <div className="text-warning">
-                    {browser.i18n.getMessage("config_bypass_shortcut_control_mac_warning")}
-                </div>
-            )
-        }
-        {
-            canBeReset && (
-                <div
-                    onClick={() => props.defaultValue !== undefined && props.onChange(props.defaultValue)}
-                    className="link">
-                    {browser.i18n.getMessage("reset_to_default")}
-                </div>
-            )
-        }
-    </div>
+    );
 }
-
-function HttpApiSection(
-    props: {
-        port: number,
-        setPort: (number: number) => void,
-        apiKey: string,
-        setApiKey: (key: string) => void,
-        onRequestTestPort: () => void,
-    }
-) {
-    const [value, setValue] = useState(props.port)
-    useEffect(() => {
-        setValue(props.port)
-    }, [props.port])
-
-    function emitData() {
-        const newPort = constraintIn(value, Configs.MIN_ALLOWED_PORT, Configs.MAX_ALLOWED_PORT)
-        setValue(newPort)
-        props.setPort(newPort)
-    }
-
-    return <div>
-        <OptionItem
-            title={
-                <div>{browser.i18n.getMessage("config_port")}</div>
-            }
-            toggle={
-                <>
-                    <input
-                        value={value}
-                        onBlur={() => emitData()}
-                        onChange={(event) => {
-                            const v = event.target.value
-                            const n = Number.parseInt(v)
-                            if (Number.isNaN(n)) {
-                                return
-                            }
-                            setValue(n)
-                        }}
-                        type="number" className="w-32 input"/>
-                    <button onClick={() => props.onRequestTestPort()} className="btn btn-primary normal-case">
-                        {browser.i18n.getMessage("test")}
-                    </button>
-                </>
-            }
-            description={
+function BehaviorSettings({ config, save }: { config: Config; save: Save }) {
+    return (
+        <>
+            <ToggleRow
+                title="静默添加"
+                description="跳过客户端确认窗口，直接添加到下载列表"
+                checked={config.silentAddDownload}
+                onChange={(v) => {
+                    void save("silentAddDownload", v);
+                }}
+            />
+            <ToggleRow
+                title="自动开始下载"
+                description="仅在开启静默添加后生效"
+                checked={config.silentStartDownload}
+                disabled={!config.silentAddDownload}
+                onChange={(v) => {
+                    void save("silentStartDownload", v);
+                }}
+            />
+            <div className="cdm-behavior-summary">
+                <Icon name="download" />
                 <div>
-                    {browser.i18n.getMessage("config_port_description")}
+                    <strong>
+                        {!config.silentAddDownload
+                            ? "在客户端确认后添加"
+                            : config.silentStartDownload
+                              ? "添加后自动开始"
+                              : "先添加，稍后开始"}
+                    </strong>
+                    <p>
+                        {!config.silentAddDownload
+                            ? "捕获后会在客户端显示确认窗口，你可以检查链接和保存位置。"
+                            : config.silentStartDownload
+                              ? "下载会直接添加到列表，并按客户端设置开始。"
+                              : "下载会直接添加到列表，等待你在客户端开始下载。"}
+                    </p>
                 </div>
-            }
-        />
-        <OptionItem
-            className="px-4 pt-4"
-            title={
-                <div>{browser.i18n.getMessage("config_api_key")}</div>
-            }
-            toggle={
-                <input
-                    value={props.apiKey}
-                    onChange={event => {
-                        props.setApiKey(event.target.value)
-                    }}
-                    type="text"
-                    className={classNames(
-                        "input",
-                    )}
-                />
-            }
-            description={
-                <div>{browser.i18n.getMessage("config_api_key_description")}</div>
-            }
-        />
-    </div>
-}
-
-function NativeMessagingSection(
-    props: {
-        isNativeMessagingAvailable: boolean | null
-    }
-) {
-    let reachableContent
-    if (props.isNativeMessagingAvailable === true) {
-        reachableContent = <div className="text-success font-bold">
-            {browser.i18n.getMessage("config_native_messaging_host_reachable")}
-        </div>
-    }
-    if (props.isNativeMessagingAvailable === false) {
-        reachableContent = <div className="text-warning font-bold">
-            {browser.i18n.getMessage("config_native_messaging_host_not_reachable")}
-        </div>
-    }
-
-    return <div>
-        <OptionItem
-            title={
-                <div>{browser.i18n.getMessage("config_native_messaging_host")}</div>
-            }
-            toggle={reachableContent}
-            description={
-                <div>
-                    {browser.i18n.getMessage("config_native_messaging_host_description")}
-                </div>
-            }
-        />
-    </div>
-}
-
-function SendCookiesSection(
-    props: {
-        enabled: boolean,
-        toggle: (v: boolean) => void
-    }
-) {
-    return <OptionItem
-        title={
-            <div>{browser.i18n.getMessage("config_send_cookies")}</div>
-        }
-        toggle={
-            <input checked={props.enabled} onChange={e => props.toggle(e.target.checked)} type="checkbox"
-                   className="checkbox"/>
-        }
-        description={
-            <div>
-                {browser.i18n.getMessage("config_send_cookies_descrption")}
             </div>
+            <section>
+                <h2>客户端未接收时</h2>
+                <p className="cdm-help">
+                    {config.allowPassDownloadIfAppNotRespond
+                        ? "确认客户端未接收后，下载会交还给浏览器继续。"
+                        : "确认客户端未接收后，浏览器下载仍保持暂停，由你决定后续操作。"}
+                </p>
+                <p className="cdm-note cdm-section">
+                    <Icon name="info" />
+                    <span>
+                        接收结果尚未确认时，会暂时保持浏览器下载暂停。确认前请勿手动恢复，以免重复下载。
+                    </span>
+                </p>
+            </section>
+        </>
+    );
+}
+function ConnectionSettings({ config, save }: { config: Config; save: Save }) {
+    const [native, setNative] = useState<boolean | null>(null);
+    const [port, setPort] = useState(String(config.port));
+    const [test, setTest] = useState<"idle" | "testing" | "success" | "error">("idle");
+    const [testMessage, setTestMessage] = useState("");
+    const [key, setKey] = useState(config.apiKey);
+    const keyEditing = useRef(false);
+    const testing = useRef(false);
+    const [isTesting, setIsTesting] = useState(false);
+    const revision = useRef(0);
+    const mounted = useRef(true);
+    const invalid = !/^\d+$/.test(port) || Number(port) < MIN_ALLOWED_PORT || Number(port) > MAX_ALLOWED_PORT;
+    useEffect(() => {
+        setPort(String(config.port));
+    }, [config.port]);
+    useEffect(() => {
+        if (!keyEditing.current) setKey(config.apiKey);
+    }, [config.apiKey]);
+    useEffect(() => {
+        mounted.current = true;
+        withConnectionTimeout(sendMessage(DefinedCommands.TEST_NATIVE_MESSAGING, undefined, "background"))
+            .then((result) => {
+                if (mounted.current) setNative(result === true);
+            })
+            .catch(() => {
+                if (mounted.current) setNative(false);
+            });
+        return () => {
+            mounted.current = false;
+        };
+    }, []);
+    async function testConnection() {
+        if (testing.current) return;
+        if (invalid) {
+            setTest("error");
+            setTestMessage(`端口应为 ${MIN_ALLOWED_PORT}–${MAX_ALLOWED_PORT} 之间的整数。`);
+            document.getElementById("http-port")?.focus();
+            return;
         }
-    />
+        testing.current = true;
+        setIsTesting(true);
+        const requestRevision = revision.current;
+        const requestedPort = Number(port);
+        setTest("testing");
+        setTestMessage("");
+        try {
+            if (!(await save("port", requestedPort))) throw new Error("save");
+            const result = await withConnectionTimeout(
+                sendMessage(DefinedCommands.TEST_HTTP_PORT, requestedPort, "background"),
+            );
+            if (!mounted.current || requestRevision !== revision.current) return;
+            setTest(result === true ? "success" : "error");
+            setTestMessage(
+                result === true
+                    ? `端口 ${requestedPort} 连接测试通过`
+                    : "未检测到客户端。请确认客户端已启动，且 HTTP 端口和授权密钥一致。",
+            );
+        } catch {
+            if (mounted.current && requestRevision === revision.current) {
+                setTest("error");
+                setTestMessage("连接测试未完成，请检查客户端和拓展连接后重试。");
+            }
+        } finally {
+            testing.current = false;
+            if (mounted.current) setIsTesting(false);
+        }
+    }
+    return (
+        <>
+            <div
+                className="cdm-native"
+                data-state={native === null ? "checking" : native ? "connected" : "offline"}
+                role="status"
+            >
+                <span className="cdm-native-icon">
+                    <Icon name="connection" />
+                </span>
+                <div className="cdm-native-text">
+                    <strong>原生通信</strong>
+                    <p>由浏览器直接连接本机客户端</p>
+                </div>
+                <span className="cdm-native-state">
+                    {native === null ? "正在检查" : native ? "已连接" : "未连接"}
+                </span>
+            </div>
+            <section className="cdm-http">
+                <h2>本地 HTTP 连接</h2>
+                <p className="cdm-help" style={{ marginBottom: 19 }}>
+                    端口与授权密钥需与客户端设置一致。
+                </p>
+                <div className="cdm-port-controls">
+                    <div className="cdm-port-field">
+                        <label className="cdm-label" htmlFor="http-port">
+                            端口
+                        </label>
+                        <input
+                            className="cdm-field"
+                            type="number"
+                            id="http-port"
+                            min={MIN_ALLOWED_PORT}
+                            max={MAX_ALLOWED_PORT}
+                            step="1"
+                            value={port}
+                            aria-invalid={invalid}
+                            aria-describedby="port-status"
+                            onChange={(e) => {
+                                setPort(e.target.value);
+                                revision.current++;
+                                setTest("idle");
+                                setTestMessage("");
+                            }}
+                            onBlur={() => {
+                                if (!invalid) void save("port", Number(port));
+                            }}
+                        />
+                    </div>
+                    <button
+                        type="button"
+                        className="cdm-button"
+                        disabled={isTesting}
+                        onClick={() => {
+                            void testConnection();
+                        }}
+                    >
+                        {isTesting ? "正在测试…" : "测试连接"}
+                    </button>
+                </div>
+                <p
+                    className="cdm-status cdm-port-status"
+                    id="port-status"
+                    role="status"
+                    data-state={invalid ? "error" : test}
+                >
+                    {invalid ? `端口应为 ${MIN_ALLOWED_PORT}–${MAX_ALLOWED_PORT} 之间的整数。` : testMessage}
+                </p>
+                <label className="cdm-label" htmlFor="api-key">
+                    授权密钥
+                </label>
+                <input
+                    className="cdm-field"
+                    type="password"
+                    id="api-key"
+                    value={key}
+                    placeholder="未设置"
+                    autoComplete="off"
+                    spellCheck={false}
+                    onFocus={() => {
+                        keyEditing.current = true;
+                    }}
+                    onBlur={() => {
+                        keyEditing.current = false;
+                    }}
+                    onChange={(e) => {
+                        setKey(e.target.value);
+                        revision.current++;
+                        setTest("idle");
+                        setTestMessage("");
+                        void save("apiKey", e.target.value);
+                    }}
+                />
+                <p className="cdm-help">客户端未启用密钥时可留空。</p>
+            </section>
+            <section className="cdm-section">
+                <h2>
+                    <Icon name="shield" /> 网站请求信息
+                </h2>
+                <ToggleRow
+                    title="转交 Cookie 和请求头"
+                    description="需要登录的网站可能依赖这些信息才能下载"
+                    checked={config.sendHeaders}
+                    onChange={(v) => {
+                        void save("sendHeaders", v);
+                    }}
+                />
+                <p className="cdm-help">与下载链接一同转交给本机客户端，请按需要开启。</p>
+            </section>
+        </>
+    );
 }
 
 export default defineExtensionEntry()
     .withType(OptionUiEntryType)
-    .withInit(async (ctx) => {
-        const vm = new ToolsViewModel(ctx.getLatestConfig())
-        const container = document.getElementById("app")!
-        createRoot(container).render(
-            <App vm={vm}/>
-        )
-    })
+    .withInit(async () => {
+        createRoot(document.getElementById("app")!).render(<OptionUi />);
+    });

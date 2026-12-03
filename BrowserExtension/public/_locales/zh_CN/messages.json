@@ -1,0 +1,176 @@
+{
+  "selection_popup_download_selected": {
+    "message": "用酷的下载器下载所选链接"
+  },
+  "popup_alert_no_link_detected": {
+    "message": "未检测到可下载的链接"
+  },
+  "popup_alert_nothing_selected": {
+    "message": "请先选中包含链接的内容"
+  },
+  "context_menu_download_with_abdm": {
+    "message": "用酷的下载器下载"
+  },
+  "context_menu_download_selected_links_with_abdm": {
+    "message": "用酷的下载器下载所选链接"
+  },
+  "browser_action_popup_title": {
+    "message": "酷的下载器浏览器拓展"
+  },
+  "option_ui_title": {
+    "message": "酷的下载器浏览器拓展"
+  },
+  "connection_connected": {
+    "message": "客户端已连接"
+  },
+  "connection_not_connected": {
+    "message": "客户端未连接"
+  },
+  "connection_checking": {
+    "message": "正在检查连接"
+  },
+  "config_auto_capture_links": {
+    "message": "自动捕获下载"
+  },
+  "config_auto_capture_links_description": {
+    "message": "将符合规则的下载交给客户端下载"
+  },
+  "reset_to_default": {
+    "message": "恢复默认"
+  },
+  "config_auto_capture_links_file_extensions_description": {
+    "message": "多个文件类型用空格或换行分隔，无需输入圆点。"
+  },
+  "config_blacklisted_urls_description": {
+    "message": "每行一条网址规则，支持通配符 *。这些网站的下载会留在浏览器。"
+  },
+  "config_silent_add_download": {
+    "message": "静默添加"
+  },
+  "config_silent_add_download_description": {
+    "message": "跳过客户端确认窗口，直接添加到下载列表"
+  },
+  "config_silent_start_download": {
+    "message": "自动开始下载"
+  },
+  "config_silent_start_download_description": {
+    "message": "仅在开启静默添加后生效"
+  },
+  "config_show_popups": {
+    "message": "网页下载入口"
+  },
+  "config_show_popups_description": {
+    "message": "选中链接或检测到媒体时显示浮层"
+  },
+  "config_context_menu": {
+    "message": "右键菜单"
+  },
+  "config_context_menu_description": {
+    "message": "在浏览器右键菜单中提供下载命令"
+  },
+  "config_native_messaging_host": {
+    "message": "原生通信"
+  },
+  "config_native_messaging_host_description": {
+    "message": "由浏览器直接连接本机客户端"
+  },
+  "config_native_messaging_host_reachable": {
+    "message": "已连接"
+  },
+  "config_native_messaging_host_not_reachable": {
+    "message": "未连接"
+  },
+  "config_port": {
+    "message": "端口"
+  },
+  "config_port_description": {
+    "message": "端口需与客户端设置一致"
+  },
+  "config_api_key": {
+    "message": "授权密钥"
+  },
+  "config_api_key_description": {
+    "message": "客户端启用密钥时，请填写相同的授权密钥；未启用时可留空。"
+  },
+  "config_port_connection_success": {
+    "message": "端口 $port$ 连接测试通过",
+    "placeholders": {
+      "port": {
+        "content": "$1",
+        "example": "15151"
+      }
+    }
+  },
+  "config_port_connection_fail": {
+    "message": "端口 $port$ 未连接，请检查客户端设置。",
+    "placeholders": {
+      "port": {
+        "content": "$1",
+        "example": "15151"
+      }
+    }
+  },
+  "config_send_cookies": {
+    "message": "转交 Cookie 和请求头"
+  },
+  "config_send_cookies_descrption": {
+    "message": "与下载链接一同转交给本机客户端。需要登录的网站可能依赖这些信息才能下载，请按需要开启。"
+  },
+  "browser_action_more_settings": {
+    "message": "更多设置"
+  },
+  "connection_error_api_error": {
+    "message": "客户端接口返回异常，请检查客户端和拓展版本是否匹配。"
+  },
+  "connection_error_network_error": {
+    "message": "无法连接酷的下载管理器。请确认客户端已安装、已启动，并开启浏览器集成。"
+  },
+  "settings": {
+    "message": "设置"
+  },
+  "test": {
+    "message": "测试连接"
+  },
+  "note_about_app_must_be_installed_first": {
+    "message": "请先安装并启动酷的下载管理器。"
+  },
+  "download_abdm_app": {
+    "message": "下载客户端"
+  },
+  "project_website": {
+    "message": "项目主页"
+  },
+  "support_by_rating": {
+    "message": "评价上游拓展"
+  },
+  "project_source_code": {
+    "message": "源代码"
+  },
+  "abdm_notification_title": {
+    "message": "酷的下载管理器"
+  },
+  "abdm_notification_download_captured_silently": {
+    "message": "客户端已接收下载任务"
+  },
+  "download_media_title": {
+    "message": "下载媒体"
+  },
+  "config_capture_file_size_limit_kb": {
+    "message": "最小捕获文件大小（KB）"
+  },
+  "config_capture_file_size_limit_kb_description": {
+    "message": "仅捕获大于或等于此大小的文件。0 表示不限制文件大小。"
+  },
+  "config_bypass_shortcut": {
+    "message": "临时绕过捕获"
+  },
+  "config_press_a_key": {
+    "message": "请按快捷键或组合键…"
+  },
+  "config_bypass_shortcut_control_mac_warning": {
+    "message": "macOS 的 Control + 单击会打开右键菜单，建议使用其他组合键。"
+  },
+  "config_bypass_shortcut_description": {
+    "message": "下载时按住该键或组合键，将临时使用浏览器下载。"
+  }
+}

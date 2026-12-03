@@ -1,99 +1,99 @@
 {
   "selection_popup_download_selected": {
-    "message": "Download selected"
+    "message": "用酷的下载器下载所选链接"
   },
   "popup_alert_no_link_detected": {
-    "message": "No links detected"
+    "message": "未检测到可下载的链接"
   },
   "popup_alert_nothing_selected": {
-    "message": "Please first make a selection"
+    "message": "请先选中包含链接的内容"
   },
   "context_menu_download_with_abdm": {
-    "message": "Download with AB DM"
+    "message": "用酷的下载器下载"
   },
   "context_menu_download_selected_links_with_abdm": {
-    "message": "Download selected links with AB DM"
+    "message": "用酷的下载器下载所选链接"
   },
   "browser_action_popup_title": {
-    "message": "AB DM Quick Settings"
+    "message": "酷的下载器浏览器拓展"
   },
   "option_ui_title": {
-    "message": "AB Download Manager Extension"
+    "message": "酷的下载器浏览器拓展"
   },
   "connection_connected": {
-    "message": "Connected"
+    "message": "客户端已连接"
   },
   "connection_not_connected": {
-    "message": "Not Connected"
+    "message": "客户端未连接"
   },
   "connection_checking": {
-    "message": "Checking"
+    "message": "正在检查连接"
   },
   "config_auto_capture_links": {
-    "message": "Auto Capture Links"
+    "message": "自动捕获下载"
   },
   "config_auto_capture_links_description": {
-    "message": "When you click on a link in your browser it will automatically be captured for download by the app"
+    "message": "将符合规则的下载交给客户端下载"
   },
   "reset_to_default": {
-    "message": "Reset to default"
+    "message": "恢复默认"
   },
   "config_auto_capture_links_file_extensions_description": {
-    "message": "Enter each file extension that you want to be captured then press enter"
+    "message": "多个文件类型用空格或换行分隔，无需输入圆点。"
   },
   "config_blacklisted_urls_description": {
-    "message": "Enter URLs you don't want to be captured (one per line, wildcards (*) supported)"
+    "message": "每行一条网址规则，支持通配符 *。这些网站的下载会留在浏览器。"
   },
   "config_silent_add_download": {
-    "message": "Add downloads silently"
+    "message": "静默添加"
   },
   "config_silent_add_download_description": {
-    "message": "Automatically add captured downloads to the download list without showing the \"Add Download\" window"
+    "message": "跳过客户端确认窗口，直接添加到下载列表"
   },
   "config_silent_start_download": {
-    "message": "Start download silently"
+    "message": "自动开始下载"
   },
   "config_silent_start_download_description": {
-    "message": "Automatically start captured downloads without showing the \"Add Download\" window"
+    "message": "仅在开启静默添加后生效"
   },
   "config_show_popups": {
-    "message": "Show popups"
+    "message": "网页下载入口"
   },
   "config_show_popups_description": {
-    "message": "Show popup on selections which have links"
+    "message": "选中链接或检测到媒体时显示浮层"
   },
   "config_context_menu": {
-    "message": "Add To Context Menu"
+    "message": "右键菜单"
   },
   "config_context_menu_description": {
-    "message": "Add 'Download With ABDM` to context menu"
+    "message": "在浏览器右键菜单中提供下载命令"
   },
   "config_native_messaging_host": {
-    "message": "Native Messaging"
+    "message": "原生通信"
   },
   "config_native_messaging_host_description": {
-    "message": "When the extension intercepts a new download, it will automatically launch the app even if its not already running."
+    "message": "由浏览器直接连接本机客户端"
   },
   "config_native_messaging_host_reachable": {
-    "message": "Host Is Reachable"
+    "message": "已连接"
   },
   "config_native_messaging_host_not_reachable": {
-    "message": "Host Is Not Reachable"
+    "message": "未连接"
   },
   "config_port": {
-    "message": "Port"
+    "message": "端口"
   },
   "config_port_description": {
-    "message": "Make sure this port and the value in the app are the same otherwise this extension will not work properly"
+    "message": "端口需与客户端设置一致"
   },
   "config_api_key": {
-    "message": "API Key"
+    "message": "授权密钥"
   },
   "config_api_key_description": {
-    "message": "If you enabled API key authentication in the app settings, paste the generated API key here."
+    "message": "客户端启用密钥时，请填写相同的授权密钥；未启用时可留空。"
   },
   "config_port_connection_success": {
-    "message": "Success\nPort ($port$) Is connected",
+    "message": "端口 $port$ 连接测试通过",
     "placeholders": {
       "port": {
         "content": "$1",
@@ -102,7 +102,7 @@
     }
   },
   "config_port_connection_fail": {
-    "message": "Failure\nPort ($port$) not connected",
+    "message": "端口 $port$ 未连接，请检查客户端设置。",
     "placeholders": {
       "port": {
         "content": "$1",
@@ -111,66 +111,66 @@
     }
   },
   "config_send_cookies": {
-    "message": "Send Cookies"
+    "message": "转交 Cookie 和请求头"
   },
   "config_send_cookies_descrption": {
-    "message": "Note: DON'T check this if you are in a non-trusted environment"
+    "message": "与下载链接一同转交给本机客户端。需要登录的网站可能依赖这些信息才能下载，请按需要开启。"
   },
   "browser_action_more_settings": {
-    "message": "More settings"
+    "message": "更多设置"
   },
   "connection_error_api_error": {
-    "message": "There is a problem with the app api, make sure to update both the app and extension to the latest version"
+    "message": "客户端接口返回异常，请检查客户端和拓展版本是否匹配。"
   },
   "connection_error_network_error": {
-    "message": "Can't connect to the application, please make sure the app is installed and running. Also ensure the Browser Integration feature is turned On in the application settings"
+    "message": "无法连接酷的下载管理器。请确认客户端已安装、已启动，并开启浏览器集成。"
   },
   "settings": {
-    "message": "Settings"
+    "message": "设置"
   },
   "test": {
-    "message": "Test"
+    "message": "测试连接"
   },
   "note_about_app_must_be_installed_first": {
-    "message": "In order for this extension to work properly, make sure AB Download Manager is installed, if it doesn't..."
+    "message": "请先安装并启动酷的下载管理器。"
   },
   "download_abdm_app": {
-    "message": "Download The App"
+    "message": "下载客户端"
   },
   "project_website": {
-    "message": "Project Website"
+    "message": "项目主页"
   },
   "support_by_rating": {
-    "message": "If you like this work, don't forget to support me by your comments/ratings and also share it with your friends"
+    "message": "评价上游拓展"
   },
   "project_source_code": {
-    "message": "Project Source Code"
+    "message": "源代码"
   },
   "abdm_notification_title": {
-    "message": "AB Download Manager"
+    "message": "酷的下载管理器"
   },
   "abdm_notification_download_captured_silently": {
-    "message": "Download captured silently"
+    "message": "客户端已接收下载任务"
   },
   "download_media_title": {
-    "message": "Download With ABDM"
+    "message": "下载媒体"
   },
   "config_capture_file_size_limit_kb": {
-    "message": "Capture file size minimum (KB)"
+    "message": "最小捕获文件大小（KB）"
   },
   "config_capture_file_size_limit_kb_description": {
-    "message": "Only capture files with size greater than or equal to this value in kilobytes. Set 0 to capture all sizes."
+    "message": "仅捕获大于或等于此大小的文件。0 表示不限制文件大小。"
   },
   "config_bypass_shortcut": {
-    "message": "Bypass Shortcut"
+    "message": "临时绕过捕获"
   },
   "config_press_a_key": {
-    "message": "Press a key or a combination..."
+    "message": "请按快捷键或组合键…"
   },
   "config_bypass_shortcut_control_mac_warning": {
-    "message": "On macOS, Control + click is the secondary click, so the click never reaches the page. Pick another key."
+    "message": "macOS 的 Control + 单击会打开右键菜单，建议使用其他组合键。"
   },
   "config_bypass_shortcut_description": {
-    "message": "When auto-capture of download links is enabled, holding down the shortcut key and clicking on the download link uses the internal browser download method."
+    "message": "下载时按住该键或组合键，将临时使用浏览器下载。"
   }
 }
