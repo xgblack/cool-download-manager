@@ -6,7 +6,7 @@
 - 导入提交：`bf6811dd8a3ee2b47b94d70e13c2c7e70be7be05`
 - 上游扩展版本：`1.5.2`
 - 许可证：保留上游 [Apache 2.0 LICENSE](LICENSE) 及原有声明。
-- 本仓库差异：固定 Chromium 开发公钥；Chrome/Edge MV3 下载接管改为暂停、回执确认、取消的单一路径，增加持久化恢复和接管 ID；HTTP 与 Native Messaging 增加能力查询和接管接口；默认捕获格式增加 `dmg`；新增独立行为测试。修改过的上游源码带有 `Modified for CoolDownloadManager` 声明。
+- 本仓库差异：固定 Chromium 开发公钥；Chrome/Edge MV3 下载接管改为暂停、回执确认、取消的单一路径，增加持久化恢复和接管 ID；HTTP 与 Native Messaging 增加能力查询和接管接口；默认捕获格式增加 `dmg`；新增独立行为测试，以及基于 `Cal.com-design-analysis` 的拓展界面设计规范。修改过的上游源码带有 `Modified for CoolDownloadManager` 声明。
 
 后续同步先比较上述提交与目标上游提交，再将相关变更合入本目录；不要覆盖本项目已有的定制修改。同步后更新来源提交及差异说明。
 
@@ -28,6 +28,8 @@ npm --prefix BrowserExtension run build:firefox
 ## 当前集成范围
 
 保留上游名称、界面、旧 `/add` 协议、Native Messaging host 名称和 Firefox 扩展 ID；原始使用说明见 [README.md](README.md)。Firefox 保留可阻塞请求的原接管路径，下面的暂停与回执流程用于 Chrome/Edge MV3。
+
+拓展界面的设计约定见 [DESIGN.md](DESIGN.md)，目录内的 [AGENTS.md](AGENTS.md) 指定后续界面修改读取该规范。它只覆盖工具栏弹窗、设置页和网页内浮层，不适用于 Swift 桌面客户端；规范文档的引入不改变当前运行界面。参考规范来源和 MIT 声明保留在设计文档中，拓展程序原有 Apache 2.0 许可不变。
 
 Chrome/Edge 构建通过 manifest 的 `key` 固定本地开发身份，目录位置变化也使用同一 ID：
 
