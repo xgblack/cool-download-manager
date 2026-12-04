@@ -5,6 +5,7 @@ public enum NativeMessagingManifestInstaller {
     public static let firefoxExtensionID = "firefox-integration@abdownloadmanager.com"
     public static let chromeExtensionOrigin = "chrome-extension://bbobopahenonfdgjgaleledndnnfhooj/"
     public static let chromeDevelopmentExtensionOrigin = "chrome-extension://gbaomafdcphbldkjfanldianmfbooiln/"
+    public static let edgeStoreExtensionOrigin = "chrome-extension://jdhmkamdcopbfncobohjooccnkmfmepg/"
 
     public static func install(hostExecutableURL: URL) throws -> [URL] {
         try install(hostExecutableURL: hostExecutableURL, applicationSupport: applicationSupportURL)
@@ -28,7 +29,7 @@ public enum NativeMessagingManifestInstaller {
             "description": "酷的下载管理器",
             "path": hostPath,
             "type": "stdio",
-            "allowed_origins": [chromeExtensionOrigin, chromeDevelopmentExtensionOrigin]
+            "allowed_origins": [chromeExtensionOrigin, chromeDevelopmentExtensionOrigin, edgeStoreExtensionOrigin]
         ], options: [.sortedKeys, .prettyPrinted])
 
         let targets = manifestDirectories(in: applicationSupport).enumerated().map { index, directory in

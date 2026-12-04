@@ -12,13 +12,15 @@ This extension sends downloads to a separately installed local application. The 
 Application releases and source:
 https://github.com/xgblack/cool-download-manager/releases
 
-Current client release when these notes were prepared (December 4, 2026):
-https://github.com/xgblack/cool-download-manager/releases/tag/v1.2.0
+Client 1.2.1 source authorizes the actual Edge Add-ons CRX ID
+`jdhmkamdcopbfncobohjooccnkmfmepg` for Native Messaging. Client 1.2.0 does
+not include this store identity and must not be used to test the store package.
 
-DMG for that release:
-https://github.com/xgblack/cool-download-manager/releases/download/v1.2.0/CoolDownloadManager-macOS-arm64.dmg
-
-If a newer client is supplied with the submission, use its release URL instead. The client used for Native Messaging testing must authorize the **actual Edge Add-ons extension ID**. An unpacked development ID is not evidence that the store-installed extension is authorized. Before submitting, the developer must complete this binding and update these notes with the compatible client release if required.
+**Before submission:** publish a compatible client release and replace this
+paragraph with its verified public release and DMG download URLs. This local
+client update does not establish that a compatible release is publicly
+available. An unpacked development ID is not evidence that the store-installed
+extension is authorized; store-installed integration testing remains required.
 
 No extension account, paid subscription, special reviewer login, or remote backend account is required. A website may independently require an account to download its protected resources; the basic test below uses a public file.
 

@@ -48,7 +48,7 @@ git push origin ext-v1.6.2
 
 ### Edge 商店提交准备
 
-个人开发者注册入口、商店文案、权限理由、审核测试说明和图片素材见 [store/edge/README.md](store/edge/README.md)，公开支持邮箱为 `xgblack@qq.com`，数据处理方式见 [PRIVACY.md](PRIVACY.md)。商店实际 ID 需要在创建商品后加入客户端授权；本地开发 ID 和构建成功不代表商店安装已完成联调。
+个人开发者注册入口、商店文案、权限理由、审核测试说明和图片素材见 [store/edge/README.md](store/edge/README.md)，公开支持邮箱为 `xgblack@qq.com`，数据处理方式见 [PRIVACY.md](PRIVACY.md)。实际商店 CRX ID `jdhmkamdcopbfncobohjooccnkmfmepg` 已加入客户端 1.2.1 源码授权；客户端公开发布和商店安装联调仍需分别完成。
 
 ### 客户端与浏览器兼容
 
@@ -62,10 +62,11 @@ Chrome/Edge 本地开发构建通过 manifest 的 `key` 固定身份，目录位
 
 ```text
 开发扩展 ID：gbaomafdcphbldkjfanldianmfbooiln
+Edge 商店 CRX ID：jdhmkamdcopbfncobohjooccnkmfmepg
 Native Messaging host：com.abdownloadmanager
 ```
 
-这里只保存公钥。Swift 客户端生成的 `allowed_origins` 同时包含上游 ID 和这个开发 ID，Firefox 的 `allowed_extensions` 保持上游 ID。商店发布时应根据商店分配的实际身份另行适配。
+这里只保存公钥。客户端 1.2.1 起生成的 `allowed_origins` 同时包含上游 ID、开发 ID 和上述 Edge 商店 CRX ID，Firefox 的 `allowed_extensions` 保持上游 ID。商店 ID 来自 Partner Center 分配的实际 CRX 身份，不能使用 Store ID 或 Product ID 代替；Edge 商店 ZIP 继续移除 `key`。
 
 本地侧载前先退出旧客户端，再使用当前源码构建的 `.app` 启动；客户端启动后会更新浏览器的 Native Messaging 清单。随后在 `edge://extensions/` 或 `chrome://extensions/` 开启开发者模式，停用原 AB 扩展，加载 `BrowserExtension/dist/chrome/`，核对显示的 ID 与上面一致。仅构建 SwiftPM 裸可执行文件或继续运行旧版 `.app`，不会更新正式应用的授权清单。
 

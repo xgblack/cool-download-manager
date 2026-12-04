@@ -7,7 +7,7 @@ import CoolDownloadCore
 
 @Suite("CoolDownloadIntegration")
 struct IntegrationTests {
-    @Test("Native Messaging upgrades existing browser manifests and authorizes upstream and development extensions")
+    @Test("Native Messaging upgrades existing browser manifests and authorizes upstream, development and Edge store extensions")
     func nativeMessagingManifestContents() throws {
         let root = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("cdm-manifests-\(UUID().uuidString)", isDirectory: true)
@@ -16,8 +16,6 @@ struct IntegrationTests {
             catch { Issue.record(error, "测试清单目录未能移入废纸篓，已保留：\(root.path)") }
         }
         let host = URL(fileURLWithPath: "/Applications/Test.app/Contents/MacOS/Host")
-        let chromeDirectory = root.appendingPathComponent("Google/Chrome/NativeMessagingHosts", isDirectory: true)
-        try FileManager.default.createDirectory(at: chromeDirectory, withIntermediateDirectories: true)
         let previousManifest = try JSONSerialization.data(withJSONObject: [
             "name": NativeMessagingManifestInstaller.hostName,
             "description": "previous installation",
@@ -25,7 +23,11 @@ struct IntegrationTests {
             "type": "stdio",
             "allowed_origins": [NativeMessagingManifestInstaller.chromeExtensionOrigin]
         ])
-        try previousManifest.write(to: chromeDirectory.appendingPathComponent("\(NativeMessagingManifestInstaller.hostName).json"))
+        for browser in ["Google/Chrome", "Microsoft Edge", "Microsoft Edge Beta"] {
+            let directory = root.appendingPathComponent("\(browser)/NativeMessagingHosts", isDirectory: true)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try previousManifest.write(to: directory.appendingPathComponent("\(NativeMessagingManifestInstaller.hostName).json"))
+        }
         let written = try NativeMessagingManifestInstaller.install(
             hostExecutableURL: host,
             applicationSupport: root
@@ -47,8 +49,9 @@ struct IntegrationTests {
                 #expect(manifest["allowed_origins"] == nil)
             } else {
                 #expect(manifest["allowed_origins"] as? [String] == [
-                    NativeMessagingManifestInstaller.chromeExtensionOrigin,
-                    NativeMessagingManifestInstaller.chromeDevelopmentExtensionOrigin
+                    "chrome-extension://bbobopahenonfdgjgaleledndnnfhooj/",
+                    "chrome-extension://gbaomafdcphbldkjfanldianmfbooiln/",
+                    "chrome-extension://jdhmkamdcopbfncobohjooccnkmfmepg/"
                 ])
                 #expect(manifest["allowed_extensions"] == nil)
             }

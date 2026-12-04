@@ -48,7 +48,7 @@ npm --prefix BrowserExtension run pack:edge
 
 ## 账号创建后才能完成的事项
 
-**商店拓展 ID 与客户端下载适配。** 在后台拿到实际的 32 位 Edge 拓展 ID 后，加入 `Sources/CoolDownloadIntegration/ManifestInstaller.swift` 中的 Native Messaging `allowed_origins`，构建并发布包含该 ID 的客户端；保留当前开发身份和已有兼容身份。当前固定开发 ID `gbaomafdcphbldkjfanldianmfbooiln` 不能当作未来商店 ID 使用。若通过本地 HTTP 联调，需要显式确认端口、密钥及实际下载行为，不能用该结果冒充 Native Messaging 已适配。隐私表单或 ID 的后台显示位置可能随界面变化，以实际商品信息为准。
+**商店拓展 ID 与客户端下载适配。** 实际 Edge 商店 CRX ID 为 `jdhmkamdcopbfncobohjooccnkmfmepg`，客户端 1.2.1 源码已将其加入 `Sources/CoolDownloadIntegration/ManifestInstaller.swift` 的 Native Messaging `allowed_origins`，并保留开发身份和上游兼容身份。打包应用启动后会刷新 Edge 正式版和 Beta 等浏览器清单。客户端公开发布仍需完成；提交审核前在 `reviewer-notes-en.md` 填入实际可下载、包含该授权的客户端发行链接。固定开发 ID `gbaomafdcphbldkjfanldianmfbooiln`、Store ID 和 Product ID 均不能代替 CRX ID。若通过本地 HTTP 联调，需要显式确认端口、密钥及实际下载行为，不能用该结果冒充 Native Messaging 已适配。
 
 **隐私政策公开访问。** 本次文件提交、推送后，计划使用：
 
