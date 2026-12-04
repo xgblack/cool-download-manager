@@ -10,8 +10,9 @@
   "license": "Apache-2.0",
   "scripts": {
     "test": "node --test tests/*.test.cjs",
-    "build": "npm run build:chrome && npm run build:firefox",
+    "build": "npm run build:chrome && npm run build:edge && npm run build:firefox",
     "build:chrome": "cross-env EXTENSION_TARGET=chrome vite build",
+    "build:edge": "cross-env EXTENSION_TARGET=chrome vite build --mode edge-store",
     "build:firefox": "cross-env EXTENSION_TARGET=firefox vite build",
     "watch:chrome": "cross-env EXTENSION_TARGET=chrome vite build --watch --mode development --minify false",
     "watch:firefox": "cross-env EXTENSION_TARGET=firefox vite build --watch --mode development --minify false",
@@ -19,7 +20,8 @@
     "pack:src": "git archive HEAD -o ./dist/src.zip",
     "pack:firefox": "npm run build:firefox && node -e \"require('node:fs').copyFileSync('LICENSE', 'dist/firefox/LICENSE')\" && web-ext build --source-dir ./dist/firefox --artifacts-dir ./dist --filename firefox.zip --overwrite-dest",
     "pack:chrome": "npm run build:chrome && node -e \"require('node:fs').copyFileSync('LICENSE', 'dist/chrome/LICENSE')\" && web-ext build --source-dir ./dist/chrome --artifacts-dir ./dist --filename chrome.zip --overwrite-dest",
-    "pack": "npm run pack:chrome && npm run pack:firefox && npm run pack:src",
+    "pack:edge": "npm run build:edge && node -e \"require('node:fs').copyFileSync('LICENSE', 'dist/edge/LICENSE')\" && web-ext build --source-dir ./dist/edge --artifacts-dir ./dist --filename edge.zip --overwrite-dest",
+    "pack": "npm run pack:chrome && npm run pack:edge && npm run pack:firefox && npm run pack:src",
     "serve:firefox": "web-ext run --firefox-profile default-release --start-url \"about:debugging#/runtime/this-firefox\"  --source-dir ./dist/firefox --devtools",
     "serve:chrome": "web-ext run -t chromium --start-url \"https://example.com\" --source-dir ./dist/chrome"
   },

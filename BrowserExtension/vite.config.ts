@@ -1,3 +1,4 @@
+// Modified for CoolDownloadManager: separate Edge store packages from development identities.
 import {defineConfig, PluginOption} from "vite";
 import react from "@vitejs/plugin-react";
 import webExtension from "@samrum/vite-plugin-web-extension";
@@ -6,10 +7,19 @@ import { getManifest } from "./src/manifest/manifest";
 import {getExtensionBrowserTarget, isFirefox} from "./src/utils/ExtensionInfo";
 import EnvironmentPlugin from "vite-plugin-environment";
 // https://vitejs.dev/config/
-export default defineConfig(() => {
+export default defineConfig(({mode}) => {
+  const edgeStore = mode === "edge-store";
+  const manifest = getManifest();
+  if (edgeStore) {
+    if (isFirefox()) {
+      throw new Error("Edge store packages require EXTENSION_TARGET=chrome");
+    }
+    // Edge Add-ons assigns its own identity and rejects the development public key.
+    delete manifest.key;
+  }
   return {
     build:{
-      outDir:`dist/${getExtensionBrowserTarget()}`
+      outDir:`dist/${edgeStore ? "edge" : getExtensionBrowserTarget()}`
     },
     resolve: {
       alias: {
@@ -20,7 +30,7 @@ export default defineConfig(() => {
       react(),
       EnvironmentPlugin(['EXTENSION_TARGET']),
       webExtension({
-        manifest: getManifest(),
+        manifest,
       }) as PluginOption,
     ],
   };

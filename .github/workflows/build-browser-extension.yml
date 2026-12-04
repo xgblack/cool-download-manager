@@ -68,8 +68,11 @@ jobs:
       - name: Install locked dependencies
         run: npm ci
 
-      - name: Package Chrome and Edge extension
+      - name: Package Chrome and Edge development extension
         run: npm run pack:chrome
+
+      - name: Package Edge Add-ons store extension
+        run: npm run pack:edge
 
       - name: Package Firefox extension
         run: npm run pack:firefox
@@ -83,10 +86,13 @@ jobs:
           node <<'NODE'
           const fs = require('node:fs');
           const version = process.env.EXTENSION_VERSION;
-          for (const target of ['chrome', 'firefox']) {
+          for (const target of ['chrome', 'edge', 'firefox']) {
             const manifest = JSON.parse(fs.readFileSync(`dist/${target}/manifest.json`, 'utf8'));
             if (manifest.version !== version) {
               throw new Error(`${target} manifest version does not match ${version}`);
+            }
+            if (target === 'edge' && Object.hasOwn(manifest, 'key')) {
+              throw new Error('Edge Add-ons manifest must not contain the development key');
             }
             fs.copyFileSync(`dist/${target}.zip`, `dist/cooldm-extension-${target}-${version}.zip`);
           }
@@ -127,12 +133,14 @@ jobs:
           酷的下载器浏览器拓展独立发行包。
 
           - Chrome / Edge：下载 chrome ZIP，解压后在拓展管理页加载解压后的目录。
+          - Edge Add-ons：edge ZIP 为商店上传包，不包含本地开发公钥；商店安装身份仍需配套客户端授权。
           - Firefox：ZIP 为未签名构建包，可用于临时调试或后续商店签名。
 
           本次发行不包含桌面客户端，客户端安装包和自动更新继续使用客户端发行版。
           NOTES
           gh release create "$RELEASE_TAG" \
             "release/cooldm-extension-chrome-${EXTENSION_VERSION}.zip" \
+            "release/cooldm-extension-edge-${EXTENSION_VERSION}.zip" \
             "release/cooldm-extension-firefox-${EXTENSION_VERSION}.zip" \
             --verify-tag \
             --draft \

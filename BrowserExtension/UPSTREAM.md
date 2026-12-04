@@ -18,21 +18,22 @@
 npm --prefix BrowserExtension ci
 npm --prefix BrowserExtension test
 npm --prefix BrowserExtension run build:chrome
+npm --prefix BrowserExtension run build:edge
 npm --prefix BrowserExtension run build:firefox
 ```
 
-产物分别位于 `BrowserExtension/dist/chrome/` 和 `BrowserExtension/dist/firefox/`，每个目录均包含自己的 `manifest.json`。依赖目录 `node_modules/` 和构建产物 `dist/` 由上游 `.gitignore` 排除。
+产物分别位于 `BrowserExtension/dist/chrome/`（Chrome / Edge 本地开发）、`BrowserExtension/dist/edge/`（Edge 商店）和 `BrowserExtension/dist/firefox/`，每个目录均包含自己的 `manifest.json`。依赖目录 `node_modules/` 和构建产物 `dist/` 由上游 `.gitignore` 排除。
 
-本地生成 ZIP 时，将构建命令替换为 `npm --prefix BrowserExtension run pack:chrome` 或 `npm --prefix BrowserExtension run pack:firefox`，分别生成 `BrowserExtension/dist/chrome.zip`（Chrome / Edge 共用）和 `BrowserExtension/dist/firefox.zip`。两个包均保留 Apache 2.0 LICENSE，重复打包会覆盖构建目录中的同名 ZIP；Firefox 包未签名。
+本地生成 ZIP 时，使用 `npm --prefix BrowserExtension run pack:chrome`、`npm --prefix BrowserExtension run pack:edge` 或 `npm --prefix BrowserExtension run pack:firefox`，分别生成 `BrowserExtension/dist/chrome.zip`、`BrowserExtension/dist/edge.zip` 和 `BrowserExtension/dist/firefox.zip`。Chrome 包保留固定开发公钥，用于 Chrome / Edge 本地侧载；Edge 商店包移除商店不接受的 `key` 字段。三个包均保留 Apache 2.0 LICENSE，重复打包会覆盖构建目录中的同名 ZIP；Firefox 包未签名。
 
-`.github/workflows/build-browser-extension.yml` 负责构建和打包两个浏览器版本；`test-browser-extension.yml` 使用 Node.js 内置测试运行器重放真实接管源码的浏览器事件和通信故障。构建、测试和 macOS 发行各自独立，没有测试依赖或共享取消分组。扩展版本由本目录的 `package.json` 管理，客户端继续使用根目录的 `VERSION` 和 `BUILD_NUMBER`。
+`.github/workflows/build-browser-extension.yml` 负责构建和打包上述三个产物；`test-browser-extension.yml` 使用 Node.js 内置测试运行器重放真实接管源码的浏览器事件和通信故障。构建、测试和 macOS 发行各自独立，没有测试依赖或共享取消分组。扩展版本由本目录的 `package.json` 管理，客户端继续使用根目录的 `VERSION` 和 `BUILD_NUMBER`。
 
 ## GitHub 自动打包与发布
 
-- 日常构建：`BrowserExtension/` 或拓展构建工作流有变更并推送到 `develop`、提交拉取请求或手动运行构建时，Actions 打包并上传 `cooldm-extension-<version>` 产物，包含 `cooldm-extension-chrome-<version>.zip` 和 `cooldm-extension-firefox-<version>.zip`。
-- 正式发布：推送 `ext-v<version>` 标签后，同一工作流自动打包并创建独立 GitHub Release，附上两个 ZIP。标签必须与 `BrowserExtension/package.json` 及锁文件版本一致，版本不匹配时在安装依赖前失败。
+- 日常构建：`BrowserExtension/` 或拓展构建工作流有变更并推送到 `develop`、提交拉取请求或手动运行构建时，Actions 打包并上传 `cooldm-extension-<version>` 产物，包含 `cooldm-extension-chrome-<version>.zip`、`cooldm-extension-edge-<version>.zip` 和 `cooldm-extension-firefox-<version>.zip`。其中只有 edge ZIP 用于 Edge 商店上传。
+- 正式发布：推送 `ext-v<version>` 标签后，同一工作流自动打包并创建独立 GitHub Release，附上三个 ZIP。标签必须与 `BrowserExtension/package.json` 及锁文件版本一致，版本不匹配时在安装依赖前失败。
 - 客户端继续使用 `v<version>` 标签。拓展 Release 显式设为非 Latest，避免影响客户端下载更新使用的 `releases/latest/download/appcast.xml`。
-- 构建任务只有读取仓库的权限；写入 Release 的权限仅授予标签发布任务。Release 先创建为草稿，两个包上传成功后再发布；失败的上传会保留草稿，不覆盖已有 Release。
+- 构建任务只有读取仓库的权限；写入 Release 的权限仅授予标签发布任务。Release 先创建为草稿，三个包上传成功后再发布；失败的上传会保留草稿，不覆盖已有 Release。
 
 先提交并推送包含拓展修改、版本文件和工作流的提交，再为该提交创建并推送标签。例如当前拓展版本为 `1.6.2`：
 
@@ -45,13 +46,19 @@ git push origin ext-v1.6.2
 
 ## 当前集成范围
 
+### Edge 商店提交准备
+
+个人开发者注册入口、商店文案、权限理由、审核测试说明和图片素材见 [store/edge/README.md](store/edge/README.md)，公开支持邮箱为 `xgblack@qq.com`，数据处理方式见 [PRIVACY.md](PRIVACY.md)。商店实际 ID 需要在创建商品后加入客户端授权；本地开发 ID 和构建成功不代表商店安装已完成联调。
+
+### 客户端与浏览器兼容
+
 保留旧 `/add` 协议、Native Messaging host 名称和 Firefox 扩展 ID；上游名称与界面已替换为本项目的中文 Apple 风格界面，原始上游说明见 [README.md](README.md)。Firefox 保留可阻塞请求的原接管路径，下面的暂停与回执流程用于 Chrome/Edge MV3。
 
 拓展界面直接复用项目已有的 [Apple Design](../.agents/skills/apple-design/SKILL.md)，入口见本目录 [AGENTS.md](AGENTS.md)。名称为“酷的下载器浏览器拓展”，文案使用简体中文；工具栏弹窗、三组设置页与两个网页内浮层共用系统明暗配色、字体与状态色，支持减弱动效、减弱透明度和高对比度。网页浮层通过 Shadow DOM 隔离，媒体文字作为纯文本呈现。设置页沿用现有配置字段，打开时不回写默认值，保存失败与连接测试结果在页面内反馈；本次改版不修改桌面端或下载接管协议。Open Artifact 设计稿位于本机用户目录 `~/OpenArtifact/artifacts/browser-extension-apple/`，产物标识为 `open-artifact://artifact/art_0mx7e6eqracce941ff1ee96ce`；运行界面以本目录源码和最新构建为准。
 
 默认开启自动捕获、右键菜单、静默添加、自动开始和发送 Cookie，关闭划词弹窗；最小捕获大小为 500 KB，绕过快捷键为 `Backspace`，忽略网址与 API Key 为空，端口为 15151。默认捕获 32 种格式，完整列表以 `src/configs/Config.ts` 为准。预设用于新安装及缺失或无效的配置字段，升级不会覆盖已有用户设置。
 
-Chrome/Edge 构建通过 manifest 的 `key` 固定本地开发身份，目录位置变化也使用同一 ID：
+Chrome/Edge 本地开发构建通过 manifest 的 `key` 固定身份，目录位置变化也使用同一 ID；Edge 商店构建会移除该字段：
 
 ```text
 开发扩展 ID：gbaomafdcphbldkjfanldianmfbooiln
