@@ -3,9 +3,9 @@ name: Browser extension tests
 on:
   push:
     branches: [develop]
-    paths: ["BrowserExtension/**", ".github/workflows/test-browser-extension.yml"]
+    paths: ["BrowserExtension/**", "scripts/publish-edge-extension.py", "scripts/tests/test_publish_edge_extension.py", ".github/workflows/*browser-extension.yml", ".github/workflows/publish-edge-extension.yml"]
   pull_request:
-    paths: ["BrowserExtension/**", ".github/workflows/test-browser-extension.yml"]
+    paths: ["BrowserExtension/**", "scripts/publish-edge-extension.py", "scripts/tests/test_publish_edge_extension.py", ".github/workflows/*browser-extension.yml", ".github/workflows/publish-edge-extension.yml"]
   workflow_dispatch:
 
 permissions:
@@ -29,3 +29,13 @@ jobs:
           node-version: "24"
       - run: npm ci
       - run: npm test
+
+  edge-publisher:
+    name: Edge publisher offline tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: python3 -B -m unittest discover -s scripts/tests -p 'test_publish_edge_extension.py' -v

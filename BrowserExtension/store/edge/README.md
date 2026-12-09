@@ -1,6 +1,6 @@
 # Edge Add-ons 提交材料
 
-适用于“酷的下载器浏览器拓展” **1.6.2**。按用户选择，以**个人开发者**注册，公开支持邮箱使用 **xgblack@qq.com**。本目录是提交所需的文案和素材，不会自动注册账号或提交审核。
+适用于“酷的下载器浏览器拓展”。当前商品已通过首次审核，用户已确认可从商店安装。按用户选择，以**个人开发者**注册，公开支持邮箱使用 **xgblack@qq.com**。本目录保存文案和素材；后续版本通过下方 API 工作流提交审核。
 
 ## 注册入口
 
@@ -46,15 +46,66 @@ npm --prefix BrowserExtension run pack:edge
 6. 在审核备注中填写 `reviewer-notes-en.md` 的安装和测试说明。明确配套客户端只支持 **Apple Silicon、macOS 26+**，不要求审核员在 Windows 上完成客户端联调。
 7. 保存草稿，完成下一节的客户端身份适配、公开链接和实机验证后，再提交审核。
 
-## 账号创建后才能完成的事项
+## 后续版本通过 API 自动提交
 
-**商店拓展 ID 与客户端下载适配。** 实际 Edge 商店 CRX ID 为 `jdhmkamdcopbfncobohjooccnkmfmepg`，客户端 1.2.1 源码已将其加入 `Sources/CoolDownloadIntegration/ManifestInstaller.swift` 的 Native Messaging `allowed_origins`，并保留开发身份和上游兼容身份。打包应用启动后会刷新 Edge 正式版和 Beta 等浏览器清单。客户端公开发布仍需完成；提交审核前在 `reviewer-notes-en.md` 填入实际可下载、包含该授权的客户端发行链接。固定开发 ID `gbaomafdcphbldkjfanldianmfbooiln`、Store ID 和 Product ID 均不能代替 CRX ID。若通过本地 HTTP 联调，需要显式确认端口、密钥及实际下载行为，不能用该结果冒充 Native Messaging 已适配。
+使用微软官方 Publish API v1.1，适用于已经上架的商品。它可以上传新包、查询上传处理结果、提交审核及查询提交操作结果；首次上架、详细介绍、截图和隐私表单仍在 Partner Center 操作。商店名称来自新包的 `manifest.json.name`，可随版本更新；改名仍要同步代码中的工具栏和界面标题。
 
-**隐私政策公开访问。** 本次文件提交、推送后，计划使用：
+### 一次性配置
+
+1. 将新增工作流和提交脚本提交、推送到仓库默认分支。手动运行按钮要求 `publish-edge-extension.yml` 存在于默认分支；后续标签也必须指向包含这套流程的提交。
+2. 在 Partner Center 的 Microsoft Edge → **Publish API** 启用新体验（v1.1），点击 **Create API credentials**。保存 Client ID 和 API Key，留意显示的到期日；不要把密钥提交到仓库或发到聊天中。
+3. GitHub 仓库 → **Settings → Secrets and variables → Actions**，按下表添加配置。Client ID 与 API Key 放在 **Secrets**，Product ID 放在 **Variables**。
+
+| 名称 | 类型 | 内容 |
+| --- | --- | --- |
+| `EDGE_CLIENT_ID` | Repository secret | Publish API 页面生成的 Client ID。 |
+| `EDGE_API_KEY` | Repository secret | 同页生成的 API Key；到期后更新此 Secret。 |
+| `EDGE_PRODUCT_ID` | Repository variable | `16eb371a-f6d5-4792-8be6-83e973505394`。这是当前商品 GUID，不是 CRX ID 或 Store ID。 |
+
+GitHub 自带的 `GITHUB_TOKEN` 只负责读取本仓库已发布的安装包，不需要额外创建 GitHub PAT。Edge 商店凭据仅传给商店提交任务，分支构建与 PR 不接收这些凭据。
+
+### 日常发版
+
+修改拓展后，提升 `BrowserExtension/package.json` 和 `package-lock.json` 两处根版本（包含 `packages[""].version`），如 `1.6.2 → 1.6.3`。提交、推送代码后，为该提交创建并推送 `ext-v1.6.3` 标签。
+
+**Browser extension build** 将生成三个 ZIP、创建非 Latest 的 GitHub Release，再调用 **Publish Edge extension** 下载已发布的同一份 Edge ZIP 并提交审核。不重新打包，不影响客户端的 `v<version>` 发布与 Sparkle 更新。测试仍由独立工作流运行，不作为打包或商店提交的依赖。
+
+`reviewer-notes-en.md` 是直接发送给审核员的内容，必须非空且少于 2000 字符。当前备注包含兼容客户端的公开下载地址和测试步骤；客户端依赖或测试方式变化时同步更新。不要把本 README 或完整说明手册作为 API 备注提交。
+
+### 手动预检查与重试
+
+Actions → **Publish Edge extension** → **Run workflow**：
+
+- `release_tag`：填写已有 GitHub Release 的拓展标签，例如 `ext-v1.6.3`。
+- `dry_run`：默认勾选，只下载该版本的 Edge ZIP，检查根 manifest、版本、MV3、开发公钥和审核备注，不调用微软 API，也不要求配置微软凭据。正式提交时取消勾选。
+
+手动入口不创建或覆盖 GitHub Release。若自动流程仅商店任务失败，先确认后台状态，再使用此入口重试；不要重新运行已经成功创建 Release 的任务。
+
+历史 `ext-v1.6.2` GitHub Release 只有 Chrome 和 Firefox ZIP，缺少 Edge 商店 ZIP，不能用于此入口；已上架的 1.6.2 也不应再次提交。下一版使用包含 Edge ZIP 的新 Release，例如 `ext-v1.6.3`。
+
+同一商品的商店任务串行执行。API 返回 `InProgressSubmission` 表示已有版本正在审核，流程明确失败，不取消当前审核；待其结束并核对新版本号后再提交。后台编辑的未发布商店资料也属于当前草稿，提交前应确认这些资料是本次计划发布的内容。
+
+接口返回 `202` 仅表示已接收请求，脚本继续查询对应操作；只有安装包处理成功后才提交审核。最终显示“已提交审核”，不能据此判断审核已通过或已上架。完整审核和公开上架结果在 Partner Center 查看。
+
+遇到凭据失效，更新 Secrets；遇到网络中断、缺少操作 ID 或超时，操作可能已被微软接收，应先在后台确认，不能直接反复重试。工作流摘要会显示失败原因或成功提交的操作 ID，不打印 API Key。
+
+本地只检查已有产物：
+
+```sh
+python3 -B scripts/publish-edge-extension.py \
+  --package BrowserExtension/dist/edge.zip \
+  --version 1.6.2 \
+  --notes BrowserExtension/store/edge/reviewer-notes-en.md \
+  --dry-run
+```
+
+## 配套客户端与公开材料
+
+**商店拓展 ID 与客户端下载适配。** 实际 Edge 商店 CRX ID 为 `jdhmkamdcopbfncobohjooccnkmfmepg`，已发布的客户端 1.2.1 将其加入 `Sources/CoolDownloadIntegration/ManifestInstaller.swift` 的 Native Messaging `allowed_origins`，并保留开发身份和上游兼容身份。打包应用启动后会刷新 Edge 正式版和 Beta 等浏览器清单。`reviewer-notes-en.md` 已包含该客户端的公开安装包链接。固定开发 ID `gbaomafdcphbldkjfanldianmfbooiln`、Store ID 和 Product ID 均不能代替 CRX ID。若通过本地 HTTP 联调，需要显式确认端口、密钥及实际下载行为，不能用该结果冒充 Native Messaging 已适配。
+
+**隐私政策公开访问。** 商店使用以下政策地址，变更隐私行为时同步更新，提交前确认公开可访问：
 
 https://github.com/xgblack/cool-download-manager/blob/develop/BrowserExtension/PRIVACY.md
-
-这不是当前已经发布的网页。提交审核前必须在未登录窗口打开验证，若尚未推送就先保留草稿。
 
 **实机与邮箱验证。** 确认 `xgblack@qq.com` 可正常收信；使用商店实际安装身份和匹配客户端，验证连接、一次正常接管、一次关闭捕获或绕过，以及客户端未接收时的处理。尤其要核对 DMG 捕获、任务是否开始和浏览器侧结果，不能只检查 Connected。将审核备注中的客户端版本和链接更新为真正支持该商店 ID 的发行版。
 
@@ -67,3 +118,5 @@ https://github.com/xgblack/cool-download-manager/blob/develop/BrowserExtension/P
 - [开发者政策](https://learn.microsoft.com/en-us/legal/microsoft-edge/extensions/developer-policies)
 - [Native Messaging](https://learn.microsoft.com/en-us/microsoft-edge/extensions/developer-guide/native-messaging)
 - [Chrome 拓展移植到 Edge](https://learn.microsoft.com/en-us/microsoft-edge/extensions/developer-guide/port-chrome-extension)
+- [通过 API 更新拓展](https://learn.microsoft.com/en-us/microsoft-edge/extensions/update/api/using-addons-api)
+- [发布 API 参考与错误码](https://learn.microsoft.com/en-us/microsoft-edge/extensions/update/api/addons-api-reference)

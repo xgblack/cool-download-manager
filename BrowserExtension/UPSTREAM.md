@@ -31,24 +31,25 @@ npm --prefix BrowserExtension run build:firefox
 ## GitHub 自动打包与发布
 
 - 日常构建：`BrowserExtension/` 或拓展构建工作流有变更并推送到 `develop`、提交拉取请求或手动运行构建时，Actions 打包并上传 `cooldm-extension-<version>` 产物，包含 `cooldm-extension-chrome-<version>.zip`、`cooldm-extension-edge-<version>.zip` 和 `cooldm-extension-firefox-<version>.zip`。其中只有 edge ZIP 用于 Edge 商店上传。
-- 正式发布：推送 `ext-v<version>` 标签后，同一工作流自动打包并创建独立 GitHub Release，附上三个 ZIP。标签必须与 `BrowserExtension/package.json` 及锁文件版本一致，版本不匹配时在安装依赖前失败。
+- 正式发布：推送 `ext-v<version>` 标签后，同一工作流自动打包并创建独立 GitHub Release，附上三个 ZIP；Release 发布成功后，调用 `publish-edge-extension.yml`，下载其中同一份 Edge ZIP，通过官方 API v1.1 提交商店审核。标签必须与 `BrowserExtension/package.json` 及锁文件版本一致，版本不匹配时在安装依赖前失败。
 - 客户端继续使用 `v<version>` 标签。拓展 Release 显式设为非 Latest，避免影响客户端下载更新使用的 `releases/latest/download/appcast.xml`。
 - 构建任务只有读取仓库的权限；写入 Release 的权限仅授予标签发布任务。Release 先创建为草稿，三个包上传成功后再发布；失败的上传会保留草稿，不覆盖已有 Release。
+- Edge 自动提交需配置 `EDGE_CLIENT_ID`、`EDGE_API_KEY` Secrets 和 `EDGE_PRODUCT_ID` Variable；缺失时商店任务明确失败，已完成的 GitHub Release 保留。手动预检查或重试入口为 Actions → **Publish Edge extension**，操作和失败处理见 [store/edge/README.md](store/edge/README.md#后续版本通过-api-自动提交)。普通分支构建不会提交商店。
 
-先提交并推送包含拓展修改、版本文件和工作流的提交，再为该提交创建并推送标签。例如当前拓展版本为 `1.6.2`：
+先提升拓展版本并提交、推送修改，再为该提交创建并推送新标签。例如下一版本升为 `1.6.3` 后：
 
 ```sh
-git tag -a ext-v1.6.2 -m "浏览器拓展 1.6.2"
-git push origin ext-v1.6.2
+git tag -a ext-v1.6.3 -m "浏览器拓展 1.6.3"
+git push origin ext-v1.6.3
 ```
 
-日常包从 Actions 对应运行的 Artifacts 下载，正式包从 `ext-v1.6.2` 对应 Release 下载。仅修改 `package.json` 的版本号或创建本地标签不会发布，必须推送标签；拓展标签应指向已提交的版本，未提交的工作区修改不会进入发行包。
+日常包从 Actions 对应运行的 Artifacts 下载，正式包从对应 `ext-v<version>` Release 下载。仅修改 `package.json` 的版本号或创建本地标签不会发布，必须推送标签；拓展标签应指向已提交的版本，未提交的工作区修改不会进入发行包。已发布标签不重复使用。
 
 ## 当前集成范围
 
 ### Edge 商店提交准备
 
-个人开发者注册入口、商店文案、权限理由、审核测试说明和图片素材见 [store/edge/README.md](store/edge/README.md)，公开支持邮箱为 `xgblack@qq.com`，数据处理方式见 [PRIVACY.md](PRIVACY.md)。实际商店 CRX ID `jdhmkamdcopbfncobohjooccnkmfmepg` 已加入客户端 1.2.1 源码授权；客户端公开发布和商店安装联调仍需分别完成。
+个人开发者注册入口、商店文案、权限理由、审核测试说明和图片素材见 [store/edge/README.md](store/edge/README.md)，公开支持邮箱为 `xgblack@qq.com`，数据处理方式见 [PRIVACY.md](PRIVACY.md)。实际商店 CRX ID `jdhmkamdcopbfncobohjooccnkmfmepg` 已获客户端 1.2.1 授权，该客户端已公开发布；用户已确认拓展通过首次审核且可从商店安装。后续版本可使用 API 更新，真实网站接管效果仍按兼容客户端和商店安装版分别验证。
 
 ### 客户端与浏览器兼容
 
