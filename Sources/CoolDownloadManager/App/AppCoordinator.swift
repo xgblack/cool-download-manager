@@ -42,6 +42,22 @@ private final class BrowserConfirmationSession {
     }
 }
 
+/// Keep the native traffic lights optically consistent across every window
+/// that uses the shared Liquid Glass chrome.
+@MainActor
+private func normalizeWindowControls(in window: NSWindow) {
+    let controlSize = CGSize(width: 14, height: 14)
+    for type in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+        guard let button = window.standardWindowButton(type) else { continue }
+        let frame = button.frame
+        let origin = NSPoint(
+            x: frame.midX - controlSize.width / 2,
+            y: frame.midY - controlSize.height / 2
+        )
+        button.frame = NSRect(origin: origin, size: controlSize)
+    }
+}
+
 @MainActor
 final class AppCoordinator: NSObject, ObservableObject {
     @Published var mainPath: [MainDestination] = []
@@ -169,6 +185,7 @@ final class AppCoordinator: NSObject, ObservableObject {
             window.titlebarAppearsTransparent = false
             window.toolbarStyle = .unified
         }
+        normalizeWindowControls(in: window)
     }
 
     func applyTheme(_ rawValue: String, to window: NSWindow?) {
@@ -291,6 +308,7 @@ final class AppCoordinator: NSObject, ObservableObject {
         window.titlebarSeparatorStyle = .automatic
         window.isMovableByWindowBackground = false
         window.minSize = NSSize(width: 920, height: 640)
+        normalizeWindowControls(in: window)
         applyTheme(store.settings.theme, to: window)
         if focusSettingsWindowWhenRegistered {
             focusSettingsWindowWhenRegistered = false
@@ -1010,6 +1028,7 @@ private final class UtilityPanelController: NSObject, NSWindowDelegate {
         panel.isMovableByWindowBackground = true
         panel.minSize = size
         panel.setContentSize(size)
+        normalizeWindowControls(in: panel)
         panel.contentViewController = LiquidGlassPanelViewController(rootView: content)
         return panel
     }

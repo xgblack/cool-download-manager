@@ -23,4 +23,5 @@ dist/
 # Signing material
 *.jks
 
-.helloagents/
+.coolagents/
+artifacts

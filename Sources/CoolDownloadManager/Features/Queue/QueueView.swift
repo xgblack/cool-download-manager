@@ -27,7 +27,7 @@ struct QueueView: View {
 
             HStack(spacing: 0) {
                 queueList
-                    .frame(minWidth: 210, idealWidth: 230, maxWidth: 260)
+                    .frame(minWidth: 220, idealWidth: 240, maxWidth: 280)
                 Divider()
                 queueDetails
             }
@@ -171,6 +171,7 @@ struct QueueView: View {
             .buttonStyle(.borderless)
             .padding(10)
         }
+        .background(DownloadVisualStyle.sidebarBackground)
     }
 
     @ViewBuilder

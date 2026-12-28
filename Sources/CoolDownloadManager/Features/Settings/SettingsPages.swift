@@ -4,9 +4,9 @@ import AppKit
 import UniformTypeIdentifiers
 
 private enum SettingsLayout {
-    static let contentWidth: CGFloat = 780
-    static let labelWidth: CGFloat = 232
-    static let rowHeight: CGFloat = 50
+    static let contentWidth: CGFloat = 820
+    static let labelWidth: CGFloat = 220
+    static let rowHeight: CGFloat = 48
 }
 
 struct GeneralSettingsPage: View {
@@ -522,16 +522,17 @@ struct SettingsPage<Content: View>: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 26) {
+            VStack(alignment: .leading, spacing: 22) {
                 content()
             }
             .frame(maxWidth: SettingsLayout.contentWidth, alignment: .topLeading)
-            .padding(.horizontal, 30)
-            .padding(.top, 26)
-            .padding(.bottom, 40)
-            .frame(maxWidth: .infinity, alignment: .top)
+            .padding(.horizontal, 28)
+            .padding(.top, 24)
+            .padding(.bottom, 36)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
         }
         .scrollContentBackground(.hidden)
+        .background(DownloadVisualStyle.contentBackground)
     }
 }
 
@@ -557,6 +558,18 @@ struct SettingsSectionView<Content: View>: View {
                 content()
             }
             .padding(.top, 2)
+            .padding(16)
+            .background(DownloadVisualStyle.surface, in: RoundedRectangle(
+                cornerRadius: DownloadVisualStyle.surfaceCornerRadius,
+                style: .continuous
+            ))
+            .overlay {
+                RoundedRectangle(
+                    cornerRadius: DownloadVisualStyle.surfaceCornerRadius,
+                    style: .continuous
+                )
+                .strokeBorder(DownloadVisualStyle.separator.opacity(0.55), lineWidth: DownloadVisualStyle.hairline)
+            }
         }
     }
 }
@@ -571,9 +584,22 @@ struct NativeSettingsGroup<Content: View>: View {
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .padding(.leading, 1)
-            VStack(spacing: 0) {
-                content()
-            }
+            VStack(spacing: 0) { content() }
+                .background(DownloadVisualStyle.surface, in: RoundedRectangle(
+                    cornerRadius: DownloadVisualStyle.surfaceCornerRadius,
+                    style: .continuous
+                ))
+                .overlay {
+                    RoundedRectangle(
+                        cornerRadius: DownloadVisualStyle.surfaceCornerRadius,
+                        style: .continuous
+                    )
+                    .strokeBorder(DownloadVisualStyle.separator.opacity(0.55), lineWidth: DownloadVisualStyle.hairline)
+                }
+                .clipShape(RoundedRectangle(
+                    cornerRadius: DownloadVisualStyle.surfaceCornerRadius,
+                    style: .continuous
+                ))
         }
     }
 }
@@ -588,7 +614,7 @@ struct NativeSettingsRow<Content: View>: View {
     init(
         title: String,
         showsDivider: Bool = true,
-        minimumHeight: CGFloat = 50,
+        minimumHeight: CGFloat = SettingsLayout.rowHeight,
         @ViewBuilder content: @escaping () -> Content
     ) {
         self.title = title
@@ -602,6 +628,7 @@ struct NativeSettingsRow<Content: View>: View {
         .padding(.horizontal, 18)
         .padding(.vertical, usesStackedLayout ? 10 : 0)
         .frame(minHeight: minimumHeight)
+        .contentShape(Rectangle())
         .overlay(alignment: .bottom) {
             if showsDivider {
                 Divider()
@@ -631,9 +658,9 @@ struct NativeSettingsRow<Content: View>: View {
         Text(title)
             .font(.body)
             .frame(
-                minWidth: usesStackedLayout ? 0 : 180,
+                minWidth: usesStackedLayout ? 0 : 170,
                 idealWidth: usesStackedLayout ? nil : SettingsLayout.labelWidth,
-                maxWidth: usesStackedLayout ? .infinity : 280,
+                maxWidth: usesStackedLayout ? .infinity : 260,
                 alignment: .leading
             )
             .fixedSize(horizontal: false, vertical: true)
@@ -902,7 +929,7 @@ struct SettingsActionBar: View {
     let onSave: () -> Void
 
     var body: some View {
-        NativePageActionBar {
+        NativePageActionBar(usesGlass: true) {
             Spacer()
             Button("恢复默认", action: onReset)
                 .buttonStyle(.bordered)

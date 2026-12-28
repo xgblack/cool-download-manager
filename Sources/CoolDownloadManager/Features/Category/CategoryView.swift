@@ -169,6 +169,7 @@ struct CategoryView: View {
             .buttonStyle(.borderless)
             .padding(10)
         }
+        .background(DownloadVisualStyle.sidebarBackground)
     }
 
     private var categorySelection: Binding<DownloadID?> {

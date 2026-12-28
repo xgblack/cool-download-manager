@@ -115,7 +115,7 @@ struct DownloadProgressView: View {
         VStack(alignment: .leading, spacing: 0) {
             header
             Divider()
-            NativePageContent(maxWidth: 900, spacing: 24) {
+            NativePageContent(maxWidth: NativePageLayout.contentWidth, spacing: 18) {
                 if DownloadFailureView.isVisible(for: currentRecord.status) {
                     NativePageSurface {
                         DownloadFailureView(record: currentRecord)
@@ -391,7 +391,7 @@ struct DownloadProgressView: View {
     }
 
     private var actionBar: some View {
-        NativePageActionBar(usesGlass: false) {
+        NativePageActionBar(usesGlass: true) {
             if requiresSourceRefresh {
                 Button("更新来源", systemImage: "link.badge.plus") {
                     coordinator.openDetail(for: currentRecord.id)

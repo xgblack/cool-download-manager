@@ -58,28 +58,16 @@ struct DownloadDetailSheet: View {
     }
 
     private var infoPage: some View {
-        VStack(alignment: .leading, spacing: 24) {
+        VStack(alignment: .leading, spacing: 18) {
             if DownloadFailureView.isVisible(for: record.status) {
                 NativePageSurface {
                     DownloadFailureView(record: record)
                 }
             }
             if let total = record.totalBytes, total > 0 {
-                NativePageSurface {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text("下载进度")
-                            .font(.headline)
-                        Spacer()
-                        Text("\(percent)%")
-                            .font(.title3.monospacedDigit().weight(.semibold))
-                            .foregroundStyle(.secondary)
-                    }
-                    ProgressView(value: Double(record.downloadedBytes), total: Double(total))
-                        .progressViewStyle(.linear)
-                    Text("\(ByteCountText.string(fromByteCount: record.downloadedBytes, formatter: byteFormatter)) / \(ByteCountText.string(fromByteCount: total, formatter: byteFormatter))")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
+                progressAndConnections(total: total)
+            } else if !sortedParts.isEmpty {
+                connectionDetails
             }
 
             NativeSettingsGroup(title: "下载信息") {
@@ -115,6 +103,151 @@ struct DownloadDetailSheet: View {
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private func progressAndConnections(total: Int64) -> some View {
+        if sortedParts.isEmpty {
+            progressSummary(total: total)
+        } else {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: 14) {
+                    progressSummary(total: total)
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                    connectionDetails
+                        .frame(width: 360, alignment: .topLeading)
+                }
+                VStack(spacing: 14) {
+                    progressSummary(total: total)
+                    connectionDetails
+                }
+            }
+        }
+    }
+
+    private func progressSummary(total: Int64) -> some View {
+        NativePageSurface {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("下载进度")
+                        .font(.headline)
+                    Spacer()
+                    Text("\(percent)%")
+                        .font(DownloadVisualStyle.percentage)
+                        .foregroundStyle(detailTint)
+                }
+                DownloadProgressTrack(
+                    value: Double(record.downloadedBytes) / Double(total),
+                    tint: detailTint,
+                    height: 8
+                )
+                Text("\(ByteCountText.string(fromByteCount: record.downloadedBytes, formatter: byteFormatter)) / \(ByteCountText.string(fromByteCount: total, formatter: byteFormatter))")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                HStack(spacing: 0) {
+                    detailMetric("当前速度", value: currentSpeedText)
+                    Divider().frame(height: 38)
+                    detailMetric("剩余时间", value: remainingTimeText)
+                        .padding(.leading, 18)
+                    Divider().frame(height: 38)
+                    detailMetric("活动连接", value: "\(activeConnectionCount) / \(connectionLimit)")
+                        .padding(.leading, 18)
+                }
+                .padding(.top, 4)
+            }
+        }
+    }
+
+    private var connectionDetails: some View {
+        NativePageSurface(padding: 0) {
+            if record.status == .downloading {
+                TimelineView(.periodic(from: .now, by: 0.5)) { context in
+                    connectionDetailsContent(at: context.date)
+                }
+            } else {
+                connectionDetailsContent(at: record.updatedAt)
+            }
+        }
+    }
+
+    private func connectionDetailsContent(at date: Date) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("连接明细")
+                        .font(.headline)
+                    Text("每个分段实时速度")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                Text("\(activeConnectionCount) / \(connectionLimit) 活动")
+                    .font(.caption.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(Color.accentColor)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(Color.accentColor.opacity(0.10), in: Capsule())
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 13)
+
+            Divider()
+
+            ForEach(sortedParts, id: \.id) { part in
+                connectionRow(part, at: date)
+                if part.id != sortedParts.last?.id {
+                    Divider()
+                }
+            }
+        }
+    }
+
+    private func connectionRow(_ part: DownloadPart, at date: Date) -> some View {
+        let progress = connectionProgress(part)
+        let tint = connectionColor(part)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text("连接 \(part.id + 1)")
+                    .font(.callout.weight(.medium))
+                Text(connectionRangeText(part))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 6)
+                Text(connectionStatus(part))
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(tint)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(tint.opacity(0.10), in: Capsule())
+            }
+            HStack(spacing: 8) {
+                Text(connectionSpeedText(part, at: date))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text("\(Int((progress * 100).rounded()))%")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            DownloadProgressTrack(value: progress, tint: tint, height: 5)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+    }
+
+    private func detailMetric(_ title: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(DownloadVisualStyle.metric)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var sourceRefreshEditor: some View {
@@ -538,6 +671,100 @@ struct DownloadDetailSheet: View {
         return Int((Double(record.downloadedBytes) / Double(total) * 100).rounded())
     }
 
+    private var currentSpeedText: String {
+        guard let speed = store.speed(
+            for: record.id,
+            average: coordinator.store.settings.useAverageSpeed
+        ), speed > 0 else { return "--" }
+        return "\(speedFormatter.string(fromByteCount: Int64(speed))) / 秒"
+    }
+
+    private var remainingTimeText: String {
+        guard let total = record.totalBytes,
+              let speed = store.speed(
+                for: record.id,
+                average: coordinator.store.settings.useAverageSpeed
+              ),
+              speed > 0,
+              total > record.downloadedBytes else { return "--" }
+        let seconds = max(0, Int((Double(total - record.downloadedBytes) / speed).rounded(.up)))
+        let minutes = seconds / 60
+        if minutes >= 60 {
+            return "约 \(minutes / 60) 小时"
+        }
+        if minutes > 0 {
+            return "约 \(minutes) 分钟"
+        }
+        return "不到 1 分钟"
+    }
+
+    private var connectionLimit: Int {
+        displayedConnectionLimit(
+            for: record,
+            globalLimit: coordinator.store.settings.threadCount,
+            perHostSettings: coordinator.store.perHostSettings
+        )
+    }
+
+    private var activeConnectionCount: Int {
+        store.activeConnectionCount(for: record.id)
+    }
+
+    private var sortedParts: [DownloadPart] {
+        record.parts.sorted { $0.id < $1.id }
+    }
+
+    private func connectionProgress(_ part: DownloadPart) -> Double {
+        guard let to = part.to, to >= part.from else {
+            return part.completed ? 1 : 0
+        }
+        return min(1, max(0, Double(part.downloaded) / Double(to - part.from + 1)))
+    }
+
+    private func connectionStatus(_ part: DownloadPart) -> String {
+        if part.completed || connectionProgress(part) >= 1 { return "已完成" }
+        if record.status == .paused { return "已暂停" }
+        if record.status == .failed || record.status == .cancelled { return "已停止" }
+        if record.status == .retrying { return "等待重试" }
+        if record.status == .waitingForSourceRefresh { return "等待来源" }
+        if part.downloaded > 0 { return "下载中" }
+        return "等待中"
+    }
+
+    private func connectionColor(_ part: DownloadPart) -> Color {
+        if part.completed || connectionProgress(part) >= 1 {
+            return DownloadVisualStyle.indicatorTint(for: .completed)
+        }
+        if record.status == .failed || record.status == .cancelled {
+            return DownloadVisualStyle.failure
+        }
+        if record.status == .paused || record.status == .retrying
+            || record.status == .waitingForSourceRefresh {
+            return DownloadVisualStyle.indicatorTint(for: .paused)
+        }
+        if part.downloaded > 0 { return .accentColor }
+        return .secondary.opacity(0.45)
+    }
+
+    private func connectionSpeedText(_ part: DownloadPart, at date: Date) -> String {
+        guard record.status == .downloading,
+              !part.completed,
+              let speed = store.speed(for: record.id, partID: part.id, at: date) else {
+            return "--"
+        }
+        return "\(speedFormatter.string(fromByteCount: Int64(speed))) / 秒"
+    }
+
+    private func connectionRangeText(_ part: DownloadPart) -> String {
+        let start = part.from == 0 ? "0" : formattedByteCount(part.from)
+        guard let to = part.to else { return "\(start)+" }
+        return "\(start)–\(formattedByteCount(to))"
+    }
+
+    private func formattedByteCount(_ bytes: Int64) -> String {
+        ByteCountText.string(fromByteCount: bytes, formatter: byteFormatter)
+    }
+
     private var sizeText: String {
         guard let total = record.totalBytes else { return "未知" }
         return ByteCountText.string(fromByteCount: total, formatter: byteFormatter)
@@ -546,6 +773,13 @@ struct DownloadDetailSheet: View {
     private var byteFormatter: ByteCountFormatter {
         let formatter = ByteCountFormatter()
         formatter.countStyle = .file
+        return formatter
+    }
+
+    private var speedFormatter: ByteCountFormatter {
+        let formatter = ByteCountFormatter()
+        formatter.countStyle = coordinator.store.settings.speedUnit == "DecimalBytes" ? .decimal : .binary
+        formatter.allowsNonnumericFormatting = false
         return formatter
     }
 

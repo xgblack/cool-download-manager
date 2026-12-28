@@ -4,11 +4,13 @@ import CoolDownloadCore
 /// Visual details shared by the download list and its two utility panels.
 /// Window layout, system controls and Liquid Glass remain platform-owned.
 enum DownloadVisualStyle {
-    static let cornerRadius: CGFloat = 8
+    static let cornerRadius: CGFloat = 10
+    static let surfaceCornerRadius: CGFloat = 12
     static let hairline: CGFloat = 0.5
-    static let formRowHeight: CGFloat = 44
-    static let formInsets = EdgeInsets(top: 20, leading: 30, bottom: 20, trailing: 30)
-    static let title = Font.headline.weight(.semibold)
+    static let controlHeight: CGFloat = 34
+    static let formRowHeight: CGFloat = 48
+    static let formInsets = EdgeInsets(top: 22, leading: 28, bottom: 24, trailing: 28)
+    static let title = Font.system(size: 15, weight: .semibold)
     static let sectionTitle = Font.subheadline.weight(.semibold)
     static let metadata = Font.caption
     static let numeric = Font.callout.monospacedDigit()
@@ -17,6 +19,10 @@ enum DownloadVisualStyle {
     static let success = adaptiveColor(light: 0x24754A, dark: 0x63D995)
     static let warning = adaptiveColor(light: 0x986018, dark: 0xF3B866)
     static let failure = adaptiveColor(light: 0xB93237, dark: 0xFF827F)
+    static let surface = Color(nsColor: .textBackgroundColor)
+    static let contentBackground = Color(nsColor: .windowBackgroundColor)
+    static let sidebarBackground = Color(nsColor: .controlBackgroundColor)
+    static let separator = Color(nsColor: .separatorColor)
     // Icons and progress fills share a vivid tint; small labels retain text contrast.
     private static let indicatorSuccess = adaptiveColor(light: 0x17B26A, dark: 0x47E58C)
     private static let indicatorWarning = adaptiveColor(light: 0xF0A11A, dark: 0xFFC452)
@@ -55,14 +61,15 @@ enum DownloadVisualStyle {
 struct DownloadIconTile: View {
     let systemImage: String
     let tint: Color
+    var size: CGFloat = 40
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         Image(systemName: systemImage)
-            .font(.system(size: 16, weight: .medium))
+            .font(.system(size: size >= 40 ? 18 : 16, weight: .medium))
             .symbolRenderingMode(.monochrome)
             .foregroundStyle(tint)
-            .frame(width: 32, height: 32)
+            .frame(width: size, height: size)
             .background(tint.opacity(contrast == .increased ? 0.18 : 0.08), in: shape)
             .overlay {
                 shape.strokeBorder(tint.opacity(contrast == .increased ? 0.5 : 0.12), lineWidth: DownloadVisualStyle.hairline)
@@ -71,7 +78,7 @@ struct DownloadIconTile: View {
     }
 
     private var shape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: DownloadVisualStyle.cornerRadius, style: .continuous)
+        RoundedRectangle(cornerRadius: min(DownloadVisualStyle.cornerRadius + 1, size / 3), style: .continuous)
     }
 }
 
@@ -100,7 +107,7 @@ struct DownloadPanelHeader<Trailing: View>: View {
             trailing()
         }
         .padding(.horizontal, 20)
-        .padding(.vertical, 8)
+        .padding(.vertical, 7)
         .frame(minHeight: NativePageLayout.headerHeight)
     }
 }
@@ -112,7 +119,7 @@ struct DownloadPanelSurface: ViewModifier {
 
     func body(content: Content) -> some View {
         content.background {
-            Color(nsColor: .windowBackgroundColor)
+            DownloadVisualStyle.contentBackground
                 .opacity(reduceTransparency ? 1 : colorScheme == .dark ? 0.92 : 0.78)
                 .ignoresSafeArea()
         }
@@ -143,7 +150,7 @@ struct DownloadInputSurface: ViewModifier {
 struct DownloadProgressTrack: View {
     let value: Double
     let tint: Color
-    var height: CGFloat = 5
+    var height: CGFloat = 6
     @Environment(\.colorSchemeContrast) private var contrast
 
     private var fraction: Double { value.isFinite ? min(1, max(0, value)) : 0 }

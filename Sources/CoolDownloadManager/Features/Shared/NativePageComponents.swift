@@ -3,10 +3,10 @@ import SwiftUI
 /// Shared structure for secondary pages. Window chrome and glass are owned by
 /// the system; these components only establish content hierarchy and spacing.
 enum NativePageLayout {
-    static let contentWidth: CGFloat = 780
-    static let compactContentWidth: CGFloat = 680
-    static let headerHeight: CGFloat = 58
-    static let actionBarHeight: CGFloat = 60
+    static let contentWidth: CGFloat = 1_100
+    static let compactContentWidth: CGFloat = 760
+    static let headerHeight: CGFloat = 56
+    static let actionBarHeight: CGFloat = 58
 }
 
 /// One navigation affordance for pushed workspace pages, including editors
@@ -58,6 +58,7 @@ struct NativePageHeader<Trailing: View>: View {
                 .font(.body.weight(.semibold))
                 .foregroundStyle(tint)
                 .frame(width: 30, height: 30)
+                .background(tint.opacity(0.10), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
@@ -123,9 +124,13 @@ struct NativePageContent<Content: View>: View {
             }
             .frame(maxWidth: maxWidth, alignment: .topLeading)
             .padding(insets)
-            .frame(maxWidth: .infinity, alignment: .top)
+            // Keep the reading column anchored to the leading edge. A centered
+            // max-width column makes wide download windows feel empty on the
+            // left and separates secondary pages from the list below them.
+            .frame(maxWidth: .infinity, alignment: .topLeading)
         }
         .scrollContentBackground(.hidden)
+        .background(DownloadVisualStyle.contentBackground)
     }
 }
 
@@ -146,6 +151,17 @@ struct NativePageSurface<Content: View>: View {
             content()
         }
         .padding(padding)
+        .background(DownloadVisualStyle.surface, in: RoundedRectangle(
+            cornerRadius: DownloadVisualStyle.surfaceCornerRadius,
+            style: .continuous
+        ))
+        .overlay {
+            RoundedRectangle(
+                cornerRadius: DownloadVisualStyle.surfaceCornerRadius,
+                style: .continuous
+            )
+            .strokeBorder(DownloadVisualStyle.separator.opacity(0.55), lineWidth: DownloadVisualStyle.hairline)
+        }
     }
 }
 
@@ -153,7 +169,7 @@ struct NativePageActionBar<Content: View>: View {
     let usesGlass: Bool
     @ViewBuilder let content: () -> Content
 
-    init(usesGlass: Bool = false, @ViewBuilder content: @escaping () -> Content) {
+    init(usesGlass: Bool = true, @ViewBuilder content: @escaping () -> Content) {
         self.usesGlass = usesGlass
         self.content = content
     }
@@ -164,8 +180,8 @@ struct NativePageActionBar<Content: View>: View {
                 LiquidGlassActionSurface {
                     content()
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
             } else {
                 VStack(spacing: 0) {
                     Divider()
@@ -176,9 +192,10 @@ struct NativePageActionBar<Content: View>: View {
                     .padding(.vertical, 10)
                     .frame(maxWidth: .infinity, minHeight: NativePageLayout.actionBarHeight)
                 }
-                .background(Color(nsColor: .windowBackgroundColor))
+                .background(DownloadVisualStyle.contentBackground)
             }
         }
+        .frame(maxWidth: .infinity)
     }
 }
 
@@ -210,6 +227,7 @@ struct NativeSidebarHeader: View {
         }
         .padding(.horizontal, 14)
         .frame(height: 44)
+        .background(DownloadVisualStyle.sidebarBackground.opacity(0.7))
     }
 }
 

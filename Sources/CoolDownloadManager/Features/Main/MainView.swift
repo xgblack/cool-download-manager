@@ -21,9 +21,9 @@ struct MainView: View {
         NavigationSplitView(columnVisibility: $viewState.columnVisibility) {
             SidebarView(store: store, downloadList: downloadList, coordinator: coordinator)
                 .navigationSplitViewColumnWidth(
-                    min: 210,
+                    min: 220,
                     ideal: viewState.sidebarWidth,
-                    max: 320
+                    max: 280
                 )
         } detail: {
             NavigationStack(path: $coordinator.mainPath) {
@@ -40,6 +40,7 @@ struct MainView: View {
                     }
             }
             .frame(minWidth: 760, minHeight: 520)
+            .background(DownloadVisualStyle.contentBackground)
         }
         .navigationSplitViewStyle(.balanced)
         .toolbar(removing: showsToolbarTitle ? nil : .title)
@@ -480,8 +481,9 @@ struct MainView: View {
         .font(DownloadVisualStyle.metadata.weight(.medium))
         .foregroundStyle(.secondary)
         .padding(.horizontal, MainTableLayout.horizontalInset)
-        .padding(.vertical, 9)
-        .background(Color(nsColor: .controlBackgroundColor))
+        .padding(.vertical, 8)
+        .frame(minHeight: 44)
+        .background(DownloadVisualStyle.surface)
         .overlay(alignment: .bottom) {
             Divider()
         }
@@ -519,14 +521,15 @@ struct MainView: View {
     }
 
     private var footer: some View {
-        NativePageActionBar(usesGlass: false) {
+        NativePageActionBar(usesGlass: true) {
+            if !hasFooterActions {
+                Spacer(minLength: 8)
+            }
             Label(footerSummary, systemImage: "arrow.down.circle")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-            if store.downloadList.hasSelection || hasActiveDownloads {
-                Spacer(minLength: 16)
-            }
+            Spacer(minLength: 16)
             if store.downloadList.canStartSelection {
                 Button {
                     store.downloadList.startSelected()
@@ -555,8 +558,19 @@ struct MainView: View {
                     Label("删除", systemImage: "trash")
                 }
             }
+            if !hasFooterActions {
+                Spacer(minLength: 8)
+            }
         }
         .buttonStyle(.borderless)
+        .controlSize(.regular)
+    }
+
+    private var hasFooterActions: Bool {
+        store.downloadList.canStartSelection
+            || store.downloadList.canPauseSelection
+            || hasActiveDownloads
+            || store.downloadList.hasSelection
     }
 
     private var footerSummary: String {
@@ -765,6 +779,7 @@ private struct SidebarView: View {
 
             SidebarUpdateButton(controller: coordinator.updates)
         }
+        .background(DownloadVisualStyle.sidebarBackground)
     }
 
     private func sidebarItem(_ filter: DownloadFilter, title: String? = nil, image: String? = nil) -> some View {
@@ -941,7 +956,7 @@ private struct DownloadTableRow: View {
         }
         .contentShape(Rectangle())
         .padding(.horizontal, MainTableLayout.horizontalInset)
-        .padding(.vertical, 11)
+        .padding(.vertical, 12)
         .background(
             isSelected
                 ? Color.accentColor.opacity(0.08)

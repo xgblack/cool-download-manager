@@ -5,8 +5,8 @@ import CoolDownloadCore
 
 enum SettingsWindowLayout {
     static let sidebarWidth: CGFloat = 224
-    static let headerHeight: CGFloat = 58
-    static let actionBarHeight: CGFloat = 60
+    static let headerHeight: CGFloat = 56
+    static let actionBarHeight: CGFloat = 58
 }
 
 /// The settings window inserts the sidebar as a column only while it is visible.
@@ -63,6 +63,7 @@ struct SettingsView: View {
             }
         }
         .frame(minWidth: 920, minHeight: 640)
+        .background(DownloadVisualStyle.contentBackground)
         .appTheme(viewState.model.theme)
         .background {
             WindowAccessor { window in
@@ -158,6 +159,7 @@ struct SettingsView: View {
         .padding(.vertical, 10)
         .frame(width: SettingsWindowLayout.sidebarWidth)
         .frame(maxHeight: .infinity)
+        .background(DownloadVisualStyle.sidebarBackground)
     }
 
     @ViewBuilder
@@ -328,14 +330,11 @@ private struct SettingsWindowHeader: View {
                     .accessibilityLabel("显示侧栏")
                 }
 
-                Image(systemName: isDetailPage ? "server.rack" : section.systemImage)
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(isDetailPage ? .teal : section.tint)
-                    .frame(width: 30, height: 30)
-                    .background(
-                        (isDetailPage ? Color.teal : section.tint).opacity(0.14),
-                        in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    )
+                DownloadIconTile(
+                    systemImage: isDetailPage ? "server.rack" : section.systemImage,
+                    tint: isDetailPage ? .teal : section.tint,
+                    size: 30
+                )
 
                 Text(isDetailPage ? "每主机设置" : section.title)
                     .font(.system(size: 17, weight: .semibold))
