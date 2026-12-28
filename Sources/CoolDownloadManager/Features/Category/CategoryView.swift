@@ -6,12 +6,12 @@ import CoolDownloadCore
 /// persistence and task assignment in AppStore/Core actors.
 struct CategoryView: View {
     @ObservedObject var store: AppStore
-    @ObservedObject private var state: CategoryViewState
+    @StateObject private var state: CategoryViewState
     @Environment(\.dismiss) private var dismiss
 
     init(store: AppStore) {
         self.store = store
-        _state = ObservedObject(wrappedValue: CategoryViewState(items: store.categories))
+        _state = StateObject(wrappedValue: CategoryViewState(items: store.categories))
     }
 
     var body: some View {

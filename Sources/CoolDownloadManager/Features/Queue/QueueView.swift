@@ -3,12 +3,12 @@ import CoolDownloadCore
 
 struct QueueView: View {
     @ObservedObject var store: AppStore
-    @ObservedObject private var state: QueueViewState
+    @StateObject private var state: QueueViewState
     @Environment(\.dismiss) private var dismiss
 
     init(store: AppStore) {
         self.store = store
-        _state = ObservedObject(wrappedValue: QueueViewState())
+        _state = StateObject(wrappedValue: QueueViewState())
     }
 
     var body: some View {

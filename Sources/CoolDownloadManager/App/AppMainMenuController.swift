@@ -136,7 +136,7 @@ final class AppMainMenuController: NSObject, NSMenuDelegate, NSMenuItemValidatio
     }
 
     private func canActOnSelection(in window: NSWindow?) -> Bool {
-        guard let window,
+        guard !coordinator.isShowingSettings, let window,
               window.identifier?.rawValue == "com.cooldownloadmanager.main-window" else { return false }
         // Field editors must keep Delete and editing shortcuts, including in
         // a sheet attached to the main window, without mutating selected tasks.
@@ -169,7 +169,7 @@ final class AppMainMenuController: NSObject, NSMenuDelegate, NSMenuItemValidatio
             else { showQueueSelectionNotice() }
         case .stopAll: store.downloadList.stopAll()
         case .perHost: coordinator.presentPerHostSettings()
-        case .showMain: coordinator.showMainWindow()
+        case .showMain: coordinator.presentDownloadList()
         case .support: openExternal("https://github.com/xgblack/cool-download-manager/issues")
         case .donate: openExternal("https://github.com/xgblack/cool-download-manager")
         }

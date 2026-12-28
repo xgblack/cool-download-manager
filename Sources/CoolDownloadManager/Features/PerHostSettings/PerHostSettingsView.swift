@@ -4,12 +4,7 @@ import CoolDownloadCore
 struct PerHostSettingsView: View {
     @ObservedObject var store: AppStore
     @ObservedObject var state: PerHostSettingsViewState
-    @State private var isSaving = false
-
-    init(store: AppStore, state: PerHostSettingsViewState) {
-        self.store = store
-        self.state = state
-    }
+    @Binding var isSaving: Bool
 
     var body: some View {
         VStack(spacing: 0) {
@@ -22,24 +17,8 @@ struct PerHostSettingsView: View {
             actionBar
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onAppear {
-            if !state.isDirty {
-                state.replaceItems(store.perHostSettings)
-            }
-        }
-        .onChange(of: store.perHostSettings) { _, items in
-            if !state.isDirty { state.replaceItems(items) }
-        }
         .onChange(of: state.selectedHost) {
             state.selectionChanged()
-        }
-        .alert("操作失败", isPresented: Binding(
-            get: { store.errorMessage != nil },
-            set: { if !$0 { store.errorMessage = nil } }
-        )) {
-            Button("确定", role: .cancel) {}
-        } message: {
-            Text(store.errorMessage ?? "未知错误")
         }
     }
 
@@ -203,7 +182,7 @@ final class PerHostSettingsViewState: ObservableObject {
     var isDirty: Bool {
         // With no selected host there is no editable draft. Comparing the
         // empty draft value with `nil` would otherwise make every fresh
-        // settings window look unsaved.
+        // settings page look unsaved.
         guard selectedHost != nil else { return items != savedItems }
         return items != savedItems || draft != currentItem
     }

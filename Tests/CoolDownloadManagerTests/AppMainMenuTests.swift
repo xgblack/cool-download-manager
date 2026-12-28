@@ -31,19 +31,18 @@ struct AppMainMenuTests {
         await fixture.store.shutdown()
     }
 
-    @Test("主菜单动作复用协调器，关闭主窗口前也能打开设置和新建下载")
+    @Test("主窗口尚未创建时，设置和新建下载共用一次主窗口打开请求")
     func routesApplicationActions() async throws {
         let fixture = MenuFixture()
         defer { fixture.restoreMenus() }
         var mainOpened = 0
-        var settingsOpened = 0
         var aboutOpened = 0
         fixture.coordinator.configureMainWindowOpener { mainOpened += 1 }
-        fixture.coordinator.configureSettingsWindowOpener { settingsOpened += 1 }
         fixture.coordinator.configureAboutWindowOpener { aboutOpened += 1 }
         fixture.controller.install()
         try fixture.invoke("设置…")
-        #expect(settingsOpened == 1)
+        #expect(mainOpened == 1)
+        #expect(fixture.coordinator.mainPath == [.settings])
         try fixture.invoke("关于酷的下载管理器")
         #expect(aboutOpened == 1)
         try fixture.invoke("新建下载")
@@ -54,6 +53,77 @@ struct AppMainMenuTests {
         #expect(fixture.coordinator.mainPath == [.queues])
         try fixture.invoke("分类")
         #expect(fixture.coordinator.mainPath == [.categories])
+        await fixture.store.shutdown()
+    }
+
+    @Test("重复进入设置保留草稿，从每主机设置逐级返回原详情")
+    func settingsReturnToPreviousPage() async throws {
+        let fixture = MenuFixture()
+        defer { fixture.restoreMenus() }
+        fixture.controller.install()
+        let coordinator = fixture.coordinator
+        coordinator.openDetail(for: 42)
+        try fixture.invoke("设置…")
+        let state = try #require(coordinator.settingsState)
+        state.section = .downloads
+        state.model.showDownloadLocation.toggle()
+        try fixture.invoke("设置…")
+        #expect(coordinator.mainPath == [.downloadDetail(42), .settings])
+        #expect(coordinator.settingsState === state)
+        #expect(state.section == .downloads)
+
+        try fixture.invoke("每主机设置")
+        #expect(state.isShowingPerHost)
+        state.perHostState.addNew()
+        coordinator.backFromSettings()
+        #expect(state.isShowingPerHost)
+        coordinator.discardSettings(for: try #require(coordinator.pendingSettingsExit))
+        #expect(!state.isShowingPerHost)
+        #expect(state.section == .network)
+        #expect(!state.perHostState.isDirty)
+        #expect(state.isDirty)
+
+        coordinator.backFromSettings()
+        #expect(coordinator.isShowingSettings)
+        coordinator.discardSettings(for: try #require(coordinator.pendingSettingsExit))
+        #expect(coordinator.mainPath == [.downloadDetail(42)])
+        #expect(coordinator.settingsState == nil)
+        await fixture.store.shutdown()
+    }
+
+    @Test("设置草稿在放弃前不改变筛选，保存期间不能被菜单或导航移除")
+    func settingsProtectDraftAcrossNavigation() async throws {
+        let fixture = MenuFixture()
+        defer { fixture.restoreMenus() }
+        fixture.controller.install()
+        let coordinator = fixture.coordinator
+        let list = fixture.store.downloadList
+        list.filter = .completed
+        list.searchText = "example"
+        try fixture.invoke("每主机设置")
+        let state = try #require(coordinator.settingsState)
+        coordinator.backFromSettings()
+        #expect(state.section == .network)
+        state.model.useRelativeDateTime.toggle()
+        coordinator.selectFilter(.paused)
+        #expect(list.filter == .completed)
+        #expect(coordinator.pendingSettingsExit != nil)
+        coordinator.pendingSettingsExit = nil
+        #expect(coordinator.settingsState === state)
+        #expect(!coordinator.canTerminateWithCurrentSettings())
+        coordinator.pendingSettingsExit = nil
+        state.isSaving = true
+        try fixture.invoke("队列")
+        coordinator.backFromSettings()
+        #expect(coordinator.isShowingSettings)
+        #expect(coordinator.pendingSettingsExit == nil)
+        state.isSaving = false
+        coordinator.selectFilter(.failed)
+        coordinator.discardSettings(for: try #require(coordinator.pendingSettingsExit))
+        #expect(coordinator.mainPath.isEmpty)
+        #expect(list.filter == .failed)
+        #expect(list.searchText == "example")
+        #expect(coordinator.canTerminateWithCurrentSettings())
         await fixture.store.shutdown()
     }
 
@@ -78,6 +148,11 @@ struct AppMainMenuTests {
         #expect(fixture.controller.validateMenuItem(delete, in: window))
         let start = try #require(fixture.find("继续"))
         #expect(fixture.controller.validateMenuItem(start, in: window))
+        fixture.coordinator.presentSettings()
+        #expect(!fixture.controller.validateMenuItem(delete, in: window))
+        #expect(!fixture.controller.validateMenuItem(start, in: window))
+        fixture.coordinator.backFromSettings()
+        #expect(fixture.controller.validateMenuItem(delete, in: window))
         let field = NSTextView()
         content.addSubview(field)
         window.makeFirstResponder(field)

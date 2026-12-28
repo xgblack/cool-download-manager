@@ -3,81 +3,84 @@ import AppKit
 import UniformTypeIdentifiers
 import CoolDownloadCore
 
-enum SettingsWindowLayout {
-    static let sidebarWidth: CGFloat = 224
-    static let headerHeight: CGFloat = 56
-    static let actionBarHeight: CGFloat = 58
-}
-
-/// The settings window inserts the sidebar as a column only while it is visible.
-/// This keeps the content flush with the window edge after the sidebar is hidden.
 struct SettingsView: View {
     @ObservedObject var store: AppStore
     @ObservedObject var coordinator: AppCoordinator
     @ObservedObject private var updates: AppUpdateController
-    @StateObject private var viewState: SettingsViewState
-    @StateObject private var windowGuard = SettingsWindowGuard()
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject private var viewState: SettingsViewState
+    @ObservedObject private var hosts: PerHostSettingsViewState
+    @Environment(\.colorScheme) private var windowColorScheme
 
-    init(store: AppStore, coordinator: AppCoordinator) {
+    init(store: AppStore, coordinator: AppCoordinator, state: SettingsViewState) {
         self.store = store
         self.coordinator = coordinator
         self.updates = coordinator.updates
-        _viewState = StateObject(wrappedValue: SettingsViewState(
-            model: store.settings,
-            perHostItems: store.perHostSettings,
-            updateSettings: coordinator.updates.settings
-        ))
+        self.viewState = state
+        self.hosts = state.perHostState
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            SettingsWindowHeader(
-                section: viewState.section,
-                isSidebarVisible: viewState.isSidebarVisible,
-                isDetailPage: !viewState.path.isEmpty,
-                onToggleSidebar: toggleSidebar,
-                onBack: closePerHostSettings
-            )
-
-            Divider()
-
-            HStack(spacing: 0) {
-                if viewState.path.isEmpty && viewState.isSidebarVisible {
-                    settingsSidebar
-                    Divider()
+            if viewState.isShowingPerHost {
+                NativePageHeader(title: "每主机设置", systemImage: "server.rack", tint: .teal)
+                Divider()
+                PerHostSettingsView(store: store, state: hosts, isSaving: $viewState.isSaving)
+            } else {
+                NativePageHeader(title: "设置", systemImage: "gearshape", tint: .secondary) {
+                    Picker("设置分区", selection: $viewState.section) {
+                        ForEach(SettingsSection.allCases, id: \.self) { section in
+                            Text(section.title).tag(section)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .controlSize(.large)
+                    .fixedSize()
                 }
-
-                detailContent
-                    .disabled(viewState.isSaving)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            if viewState.path.isEmpty {
-                SettingsActionBar(
-                    isSaving: viewState.isSaving,
-                    onReset: resetToDefaults,
-                    onSave: save
-                )
+                Divider()
+                settingsPage
+                    .floatingPageActions {
+                        Button("恢复默认", systemImage: "arrow.counterclockwise", action: viewState.resetToDefaults)
+                        Spacer()
+                        Button(action: save) {
+                            Text(viewState.isSaving ? "保存中…" : "保存")
+                                .frame(minWidth: 58)
+                        }
+                        .buttonStyle(.glassProminent)
+                        .keyboardShortcut(.defaultAction)
+                    }
             }
         }
-        .frame(minWidth: 920, minHeight: 640)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(DownloadVisualStyle.contentBackground)
-        .appTheme(viewState.model.theme)
-        .background {
-            WindowAccessor { window in
-                coordinator.applyTheme(viewState.model.theme, to: window)
-                windowGuard.attach(window, isDirty: {
-                    viewState.isDirty
-                }, discard: {
-                    viewState.markAllSaved(
-                        model: store.settings,
-                        perHostItems: store.perHostSettings,
-                        updateSettings: updates.settings
-                    )
-                })
+        .disabled(viewState.isSaving)
+        .navigationBarBackButtonHidden(true)
+        .toolbar {
+            ToolbarItem(placement: .navigation) {
+                NativeBackButton(backTitle, action: coordinator.backFromSettings)
+                    .disabled(viewState.isSaving)
             }
+        }
+        .windowDismissBehavior(viewState.isSaving ? .disabled : .automatic)
+        .dismissalConfirmationDialog("放弃未保存的设置？", shouldPresent: viewState.isDirty) {
+            Button("放弃更改", role: .destructive) {
+                coordinator.discardSettings(for: .navigate([], filter: nil))
+            }
+            Button("继续编辑", role: .cancel) {}
+        } message: {
+            Text("关闭窗口后，尚未保存的更改将丢失。")
+        }
+        .confirmationDialog(
+            discardTitle,
+            isPresented: Binding(
+                get: { coordinator.pendingSettingsExit != nil },
+                set: { if !$0 { coordinator.pendingSettingsExit = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: coordinator.pendingSettingsExit
+        ) { exit in
+            Button("放弃更改", role: .destructive) { coordinator.discardSettings(for: exit) }
+            Button("继续编辑", role: .cancel) {}
         }
         .fileImporter(
             isPresented: $viewState.isFolderPickerPresented,
@@ -107,11 +110,8 @@ struct SettingsView: View {
             guard !viewState.isDirty else { return }
             viewState.markModelSaved(updated)
         }
-        .onChange(of: viewState.model.theme) { _, theme in
-            coordinator.applyThemeToSettingsWindow(theme)
-        }
         .onChange(of: store.perHostSettings) { _, updated in
-            guard !viewState.perHostState.isDirty else { return }
+            guard !hosts.isDirty else { return }
             viewState.markPerHostSaved(updated)
         }
         .onAppear {
@@ -123,51 +123,33 @@ struct SettingsView: View {
                     updateSettings: updates.settings
                 )
             }
-            apply(coordinator.settingsDestination)
         }
-        .onChange(of: coordinator.settingsDestination) { _, destination in
-            apply(destination)
-        }
-        .onChange(of: viewState.section) { _, section in
-            guard viewState.path.isEmpty else { return }
-            coordinator.settingsDestination = .section(section)
+        .environment(\.colorScheme, previewColorScheme)
+    }
+
+    // A theme draft belongs to the editor until the user saves it.
+    private var previewColorScheme: ColorScheme {
+        let theme = AppTheme(viewState.model.theme)
+        guard theme != AppTheme(store.settings.theme) else { return windowColorScheme }
+        return theme.preferredColorScheme
+            ?? (NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .dark : .light)
+    }
+
+    private var backTitle: String {
+        if viewState.isShowingPerHost { return "返回网络设置" }
+        switch coordinator.mainPath.dropLast().last {
+        case .downloadDetail: return "返回下载详情"
+        case .queues: return "返回队列"
+        case .categories: return "返回分类"
+        default: return "返回下载列表"
         }
     }
 
-    private var settingsSidebar: some View {
-        List(selection: $viewState.section) {
-            Section {
-                ForEach(SettingsSection.allCases, id: \.self) { section in
-                    HStack(spacing: 10) {
-                        SettingsSidebarIcon(section: section)
-                        Text(section.title)
-                            .lineLimit(1)
-                    }
-                    .padding(.vertical, 3)
-                    .frame(
-                        maxWidth: .infinity,
-                        alignment: .leading
-                    )
-                    .tag(section)
-                    .help(section.title)
-                }
-            }
-        }
-        .listStyle(.sidebar)
-        .scrollContentBackground(.hidden)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 10)
-        .frame(width: SettingsWindowLayout.sidebarWidth)
-        .frame(maxHeight: .infinity)
-        .background(DownloadVisualStyle.sidebarBackground)
-    }
-
-    @ViewBuilder
-    private var detailContent: some View {
-        if viewState.path.isEmpty {
-            settingsPage
-        } else {
-            PerHostSettingsView(store: store, state: viewState.perHostState)
+    private var discardTitle: String {
+        switch coordinator.pendingSettingsExit {
+        case .returnToNetwork: "放弃未保存的主机设置？"
+        case .quit: "放弃未保存的设置并退出？"
+        default: "放弃未保存的设置？"
         }
     }
 
@@ -181,50 +163,12 @@ struct SettingsView: View {
                 viewState.isFolderPickerPresented = true
             }, limiterStatus: store.speedLimiterStatus, monitoringWarning: store.speedLimitMonitoringWarning)
         case .network:
-            NetworkSettingsPage(state: viewState, onOpenPerHostSettings: openPerHostSettings)
+            NetworkSettingsPage(state: viewState, onOpenPerHostSettings: coordinator.presentPerHostSettings)
         case .notifications:
             NotificationSettingsPage(state: viewState)
         case .advanced:
             AdvancedSettingsPage(state: viewState)
         }
-    }
-
-    private func toggleSidebar() {
-        guard viewState.path.isEmpty else { return }
-        withAnimation(reduceMotion ? nil : .snappy(duration: 0.28)) {
-            viewState.isSidebarVisible.toggle()
-        }
-    }
-
-    private func openPerHostSettings() {
-        coordinator.settingsDestination = .perHost
-        viewState.section = .network
-        viewState.path = [.perHost]
-        viewState.isSidebarVisible = false
-    }
-
-    private func closePerHostSettings() {
-        viewState.path = []
-        viewState.section = .network
-        viewState.isSidebarVisible = true
-        coordinator.settingsDestination = .section(.network)
-    }
-
-    private func apply(_ destination: SettingsDestination) {
-        switch destination {
-        case .perHost:
-            viewState.section = .network
-            viewState.path = [.perHost]
-            viewState.isSidebarVisible = false
-        case .section(let section):
-            viewState.section = section
-            viewState.path = []
-            viewState.isSidebarVisible = true
-        }
-    }
-
-    private func resetToDefaults() {
-        viewState.resetToDefaults()
     }
 
     private func save() {
@@ -250,7 +194,6 @@ struct SettingsView: View {
             viewState.isSaving = false
         }
     }
-
 }
 
 enum SettingsSection: String, CaseIterable, Hashable {
@@ -269,101 +212,6 @@ enum SettingsSection: String, CaseIterable, Hashable {
         case .advanced: return "高级"
         }
     }
-
-    var systemImage: String {
-        switch self {
-        case .general: return "gearshape"
-        case .downloads: return "arrow.down.circle"
-        case .network: return "network"
-        case .notifications: return "bell"
-        case .advanced: return "slider.horizontal.3"
-        }
-    }
-
-    var tint: Color {
-        switch self {
-        case .general: return .secondary
-        case .downloads: return .blue
-        case .network: return .green
-        case .notifications: return .orange
-        case .advanced: return .purple
-        }
-    }
-}
-
-private struct SettingsWindowHeader: View {
-    let section: SettingsSection
-    let isSidebarVisible: Bool
-    let isDetailPage: Bool
-    let onToggleSidebar: () -> Void
-    let onBack: () -> Void
-
-    private var showsSidebarColumn: Bool {
-        isSidebarVisible && !isDetailPage
-    }
-
-    var body: some View {
-        HStack(spacing: 0) {
-            if showsSidebarColumn {
-                sidebarHeader
-                Divider()
-            }
-
-            HStack(spacing: 11) {
-                if isDetailPage {
-                    Button(action: onBack) {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 14, weight: .semibold))
-                            .frame(width: 28, height: 28)
-                    }
-                    .buttonStyle(.borderless)
-                    .help("返回网络设置")
-                    .accessibilityLabel("返回网络设置")
-                } else if !isSidebarVisible {
-                    Button(action: onToggleSidebar) {
-                        Image(systemName: "sidebar.right")
-                            .font(.system(size: 15, weight: .medium))
-                            .frame(width: 28, height: 28)
-                    }
-                    .buttonStyle(.borderless)
-                    .help("显示侧栏")
-                    .accessibilityLabel("显示侧栏")
-                }
-
-                DownloadIconTile(
-                    systemImage: isDetailPage ? "server.rack" : section.systemImage,
-                    tint: isDetailPage ? .teal : section.tint,
-                    size: 30
-                )
-
-                Text(isDetailPage ? "每主机设置" : section.title)
-                    .font(.system(size: 17, weight: .semibold))
-                    .lineLimit(1)
-
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 20)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .frame(height: SettingsWindowLayout.headerHeight)
-    }
-
-    private var sidebarHeader: some View {
-        HStack(spacing: 9) {
-            Button(action: onToggleSidebar) {
-                Image(systemName: "sidebar.left")
-                    .font(.system(size: 15, weight: .medium))
-                    .frame(width: 28, height: 28)
-            }
-            .buttonStyle(.borderless)
-            .help("隐藏侧栏")
-            .accessibilityLabel("隐藏侧栏")
-
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 13)
-        .frame(width: SettingsWindowLayout.sidebarWidth, height: SettingsWindowLayout.headerHeight)
-    }
 }
 
 @MainActor
@@ -371,8 +219,7 @@ final class SettingsViewState: ObservableObject {
     @Published var model: AppSettingsModel
     @Published var updateSettings: AppUpdateSettings
     @Published var section: SettingsSection = .general
-    @Published var path: [SettingsRoute] = []
-    @Published var isSidebarVisible = true
+    @Published var isShowingPerHost = false
     @Published var isFolderPickerPresented = false
     @Published var isSaving = false
     @Published var errorMessage: String?
@@ -497,39 +344,5 @@ final class SettingsViewState: ObservableObject {
         markModelSaved(model)
         markPerHostSaved(perHostItems)
         markUpdateSettingsSaved(updateSettings)
-    }
-}
-
-@MainActor
-private final class SettingsWindowGuard: NSObject, ObservableObject, NSWindowDelegate {
-    private var dirty: () -> Bool = { false }
-    private var discard: () -> Void = {}
-
-    func attach(
-        _ window: NSWindow?,
-        isDirty: @escaping () -> Bool,
-        discard: @escaping () -> Void
-    ) {
-        guard let window else { return }
-        self.dirty = isDirty
-        self.discard = discard
-        if window.delegate !== self {
-            window.delegate = self
-        }
-    }
-
-    func windowShouldClose(_ sender: NSWindow) -> Bool {
-        guard dirty() else { return true }
-        let alert = NSAlert()
-        alert.messageText = "放弃未保存的设置？"
-        alert.informativeText = "关闭窗口后，尚未保存的更改将丢失。"
-        alert.alertStyle = .warning
-        alert.addButton(withTitle: "放弃更改")
-        alert.addButton(withTitle: "继续编辑")
-        let shouldClose = alert.runModal() == .alertFirstButtonReturn
-        if shouldClose {
-            discard()
-        }
-        return shouldClose
     }
 }

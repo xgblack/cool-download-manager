@@ -38,7 +38,8 @@ struct DownloadDetailSheet: View {
                 }
                 .labelsHidden()
                 .pickerStyle(.segmented)
-                .frame(width: 190)
+                .controlSize(.large)
+                .fixedSize()
             }
             Divider()
 
@@ -52,13 +53,7 @@ struct DownloadDetailSheet: View {
                     }
                 }
             }
-            .safeAreaBar(edge: .bottom, spacing: 0) {
-                GlassEffectContainer(spacing: 6) {
-                    actionBar
-                }
-            }
-            .scrollEdgeEffectStyle(.soft, for: .bottom)
-            .clipped()
+            .floatingPageActions { actionBar }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -447,7 +442,7 @@ struct DownloadDetailSheet: View {
     }
 
     private var actionBar: some View {
-        NativePageActionRow {
+        Group {
             Button("分享二维码", systemImage: "qrcode") { coordinator.presentQRCodeShare(for: record) }
             if canShowProgress {
                 Button("显示下载进度", systemImage: "chart.bar.xaxis") {
@@ -526,8 +521,6 @@ struct DownloadDetailSheet: View {
                 .disabled(viewState.isSaving)
             }
         }
-        .buttonBorderShape(.capsule)
-        .buttonStyle(.glass)
         .disabled(viewState.isPatchingSource)
     }
 

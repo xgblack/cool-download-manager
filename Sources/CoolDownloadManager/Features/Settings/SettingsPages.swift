@@ -4,9 +4,8 @@ import AppKit
 import UniformTypeIdentifiers
 
 private enum SettingsLayout {
-    static let contentWidth: CGFloat = 820
     static let labelWidth: CGFloat = 220
-    static let rowHeight: CGFloat = 48
+    static let rowHeight = DownloadVisualStyle.formRowHeight
 }
 
 struct GeneralSettingsPage: View {
@@ -15,7 +14,7 @@ struct GeneralSettingsPage: View {
     var updatesAvailable = true
 
     var body: some View {
-        SettingsPage {
+        NativePageContent {
             NativeSettingsGroup(title: "外观") {
                 NativeSettingsRow(title: "主题") {
                     Picker("主题", selection: state.binding(\.theme)) {
@@ -132,13 +131,7 @@ struct UpdateSettingsGroup: View {
             )
             .disabled(!isAvailable || !settings.automaticallyChecksForUpdates)
             .foregroundStyle(isAvailable && settings.automaticallyChecksForUpdates ? .primary : .secondary)
-            Text(explanation)
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 18)
-                .padding(.top, 8)
+            SettingsNote(explanation)
         }
     }
 
@@ -166,7 +159,7 @@ struct DownloadSettingsPage: View {
     var monitoringWarning: String?
 
     var body: some View {
-        SettingsPage {
+        NativePageContent {
             NativeSettingsGroup(title: "保存位置") {
                 NativeSettingsRow(title: "默认下载目录") {
                     HStack(spacing: 8) {
@@ -189,8 +182,7 @@ struct DownloadSettingsPage: View {
 
             NativeSettingsGroup(title: "添加下载") {
                 NativeSettingsToggleRow("加载文件信息时暂缓添加", isOn: state.binding(\.blockAddWhenLoading), showsDivider: false)
-                Text("等待名称、大小和断点信息；探测失败后仍可继续添加。关闭此项可在加载期间直接提交。")
-                    .font(.caption).foregroundStyle(.secondary)
+                SettingsNote("等待名称、大小和断点信息。探测失败后仍可继续添加。关闭此项可在加载期间直接提交。")
             }
 
             NativeSettingsGroup(title: "调度") {
@@ -271,7 +263,7 @@ struct NetworkSettingsPage: View {
     let onOpenPerHostSettings: () -> Void
 
     var body: some View {
-        SettingsPage {
+        NativePageContent {
             NativeSettingsGroup(title: "浏览器连接") {
                 NativeSettingsToggleRow(
                     "启用本机 HTTP API",
@@ -295,12 +287,10 @@ struct NetworkSettingsPage: View {
                             isOn: state.binding(\.apiAnonymousAccessConfirmed),
                             showsDivider: false
                         )
-                        Text("未确认时 HTTP 保持暂停；浏览器 Native Messaging 仍可使用。匿名模式允许读取队列和打开下载确认；静默添加、直接启动和更新来源仍需认证密钥。")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                        SettingsNote("未确认时 HTTP 保持暂停，浏览器 Native Messaging 仍可使用。匿名模式允许读取队列和打开下载确认。静默添加、直接启动和更新来源仍需认证密钥。")
                     }
                     if let error = state.model.httpIntegrationConfigurationError {
-                        Text(error).font(.caption).foregroundStyle(.orange)
+                        SettingsNote(error, color: DownloadVisualStyle.warning)
                     }
                     Group {
                         NativeSettingsRow(title: "认证密钥", showsDivider: false) {
@@ -399,7 +389,7 @@ struct NotificationSettingsPage: View {
     @State private var selectedSoundField: NotificationSoundField?
 
     var body: some View {
-        SettingsPage {
+        NativePageContent {
             NativeSettingsGroup(title: "声音") {
                 NativeSettingsToggleRow(
                     "启用通知声音",
@@ -505,7 +495,7 @@ struct AdvancedSettingsPage: View {
     @ObservedObject var state: SettingsViewState
 
     var body: some View {
-        SettingsPage {
+        NativePageContent {
             NativeSettingsGroup(title: "文件一致性") {
                 NativeSettingsToggleRow(
                     "跟踪磁盘上被删除的文件",
@@ -514,25 +504,6 @@ struct AdvancedSettingsPage: View {
                 )
             }
         }
-    }
-}
-
-struct SettingsPage<Content: View>: View {
-    @ViewBuilder let content: () -> Content
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 22) {
-                content()
-            }
-            .frame(maxWidth: SettingsLayout.contentWidth, alignment: .topLeading)
-            .padding(.horizontal, 28)
-            .padding(.top, 24)
-            .padding(.bottom, 36)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-        }
-        .scrollContentBackground(.hidden)
-        .background(DownloadVisualStyle.contentBackground)
     }
 }
 
@@ -571,6 +542,26 @@ struct SettingsSectionView<Content: View>: View {
                 .strokeBorder(DownloadVisualStyle.separator.opacity(0.55), lineWidth: DownloadVisualStyle.hairline)
             }
         }
+    }
+}
+
+private struct SettingsNote: View {
+    let text: String
+    let color: Color
+
+    init(_ text: String, color: Color = .secondary) {
+        self.text = text
+        self.color = color
+    }
+
+    var body: some View {
+        Text(text)
+            .font(.footnote)
+            .foregroundStyle(color)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 18)
+            .padding(.bottom, 12)
     }
 }
 
@@ -908,38 +899,5 @@ struct NativeSettingsDisclosureRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-    }
-}
-
-struct SettingsSidebarIcon: View {
-    let section: SettingsSection
-
-    var body: some View {
-        Image(systemName: section.systemImage)
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(.secondary)
-            .frame(width: 28, height: 28)
-            .accessibilityHidden(true)
-    }
-}
-
-struct SettingsActionBar: View {
-    let isSaving: Bool
-    let onReset: () -> Void
-    let onSave: () -> Void
-
-    var body: some View {
-        NativePageActionBar {
-            Spacer()
-            Button("恢复默认", action: onReset)
-                .buttonStyle(.bordered)
-            Button(action: onSave) {
-                Text(isSaving ? "保存中…" : "保存")
-                    .frame(minWidth: 58)
-            }
-            .buttonStyle(.borderedProminent)
-            .keyboardShortcut(.defaultAction)
-            .disabled(isSaving)
-        }
     }
 }

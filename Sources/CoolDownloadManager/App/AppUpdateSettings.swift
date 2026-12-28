@@ -1,6 +1,6 @@
 import Foundation
 
-/// A settings-window draft. Sparkle owns the persisted preferences and schedule.
+/// A settings draft. Sparkle owns the persisted preferences and schedule.
 struct AppUpdateSettings: Equatable {
     var automaticallyChecksForUpdates = true
     var checkInterval: TimeInterval = 24 * 3_600

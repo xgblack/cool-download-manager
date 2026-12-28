@@ -8,6 +8,7 @@ enum MainDestination: Hashable {
     case downloadDetail(DownloadID)
     case queues
     case categories
+    case settings
 }
 
 enum MainSheet: Identifiable, Equatable {
@@ -24,13 +25,10 @@ enum MainSheet: Identifiable, Equatable {
     }
 }
 
-enum SettingsDestination: Equatable {
-    case section(SettingsSection)
-    case perHost
-}
-
-enum SettingsRoute: Hashable {
-    case perHost
+enum SettingsExit {
+    case navigate([MainDestination], filter: DownloadFilter?)
+    case returnToNetwork
+    case quit
 }
 
 private final class BrowserConfirmationSession {
@@ -60,9 +58,11 @@ private func normalizeWindowControls(in window: NSWindow) {
 
 @MainActor
 final class AppCoordinator: NSObject, ObservableObject {
-    @Published var mainPath: [MainDestination] = []
+    @Published private(set) var mainPath: [MainDestination] = []
     @Published var mainSheet: MainSheet?
-    @Published var settingsDestination: SettingsDestination = .section(.general)
+    @Published var pendingSettingsExit: SettingsExit?
+    private(set) var settingsState: SettingsViewState?
+    var isShowingSettings: Bool { mainPath.last == .settings }
     @Published var pendingURLText = ""
     @Published var noticeMessage: String?
     @Published private(set) var activeBrowserRequest: AddDownloadsRequest?
@@ -72,16 +72,12 @@ final class AppCoordinator: NSObject, ObservableObject {
     private var menuBarController: MenuBarController?
     private let utilityPanels = UtilityPanelController()
     private weak var mainWindow: NSWindow?
-    private weak var settingsWindow: NSWindow?
     private weak var aboutWindow: NSWindow?
     private var openMainWindowAction: (() -> Void)?
-    private var openSettingsWindowAction: (() -> Void)?
     private var openAboutWindowAction: (() -> Void)?
     private var mainWindowCreationInFlight = false
-    private var settingsWindowCreationInFlight = false
     private var aboutWindowCreationInFlight = false
     private var focusMainWindowWhenRegistered = false
-    private var focusSettingsWindowWhenRegistered = false
     private var browserRequests = BrowserDownloadRequestQueue()
     private var browserConfirmationSession: BrowserConfirmationSession?
     let updates = AppUpdateController()
@@ -141,7 +137,7 @@ final class AppCoordinator: NSObject, ObservableObject {
         guard menuBarController == nil else { return }
         menuBarController = MenuBarController(
             actions: .init(
-                showMain: { [weak self] in self?.showMainWindow() },
+                showMain: { [weak self] in self?.presentDownloadList() },
                 newDownload: { [weak self] in self?.presentAddDownload(fromClipboard: true) },
                 toggleSpeedLimiter: { [weak self] in self?.store.toggleSpeedLimiter() },
                 startQueue: { [weak self] id in self?.store.startQueue(id) },
@@ -196,10 +192,6 @@ final class AppCoordinator: NSObject, ObservableObject {
         applyTheme(rawValue, to: resolvedMainWindow())
     }
 
-    func applyThemeToSettingsWindow(_ rawValue: String) {
-        applyTheme(rawValue, to: resolvedSettingsWindow())
-    }
-
     func registerAboutWindow(_ window: NSWindow?) {
         guard let window else { return }
         aboutWindowCreationInFlight = false
@@ -214,10 +206,6 @@ final class AppCoordinator: NSObject, ObservableObject {
 
     func configureMainWindowOpener(_ action: @escaping () -> Void) {
         openMainWindowAction = action
-    }
-
-    func configureSettingsWindowOpener(_ action: @escaping () -> Void) {
-        openSettingsWindowAction = action
     }
 
     func configureAboutWindowOpener(_ action: @escaping () -> Void) {
@@ -290,66 +278,6 @@ final class AppCoordinator: NSObject, ObservableObject {
             self.mainWindowCreationInFlight = false
         }
         return true
-    }
-
-    func registerSettingsWindow(_ window: NSWindow?) {
-        guard let window else { return }
-        settingsWindowCreationInFlight = false
-        settingsWindow = window
-        window.identifier = NSUserInterfaceItemIdentifier("com.cooldownloadmanager.settings-window")
-        window.title = "设置"
-        // Keep the settings editor below the native title bar. Its custom
-        // section header contains navigation controls and must not overlap the
-        // traffic-light region when the window is resized.
-        window.styleMask.remove(.fullSizeContentView)
-        window.titleVisibility = .visible
-        window.titlebarAppearsTransparent = false
-        window.toolbarStyle = .unified
-        window.titlebarSeparatorStyle = .automatic
-        window.isMovableByWindowBackground = false
-        window.minSize = NSSize(width: 920, height: 640)
-        normalizeWindowControls(in: window)
-        applyTheme(store.settings.theme, to: window)
-        if focusSettingsWindowWhenRegistered {
-            focusSettingsWindowWhenRegistered = false
-            focusSettingsWindow(window)
-        }
-    }
-
-    private func resolvedSettingsWindow() -> NSWindow? {
-        if let settingsWindow, settingsWindow.windowNumber != 0 {
-            return settingsWindow
-        }
-        settingsWindow = nil
-        return NSApp.windows.first { window in
-            window.windowNumber != 0
-                && window.identifier?.rawValue == "com.cooldownloadmanager.settings-window"
-        }
-    }
-
-    private func focusSettingsWindow(_ window: NSWindow? = nil) {
-        guard let window = window ?? resolvedSettingsWindow() else { return }
-        NSApp.activate(ignoringOtherApps: true)
-        if window.isMiniaturized { window.deminiaturize(nil) }
-        window.makeKeyAndOrderFront(nil)
-        window.orderFrontRegardless()
-    }
-
-    func showSettingsWindow() {
-        guard let window = resolvedSettingsWindow() else {
-            guard !settingsWindowCreationInFlight, let openSettingsWindowAction else { return }
-            settingsWindowCreationInFlight = true
-            focusSettingsWindowWhenRegistered = true
-            openSettingsWindowAction()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-                self?.settingsWindowCreationInFlight = false
-            }
-            DispatchQueue.main.async { [weak self] in
-                self?.focusSettingsWindow()
-            }
-            return
-        }
-        focusSettingsWindow(window)
     }
 
     private func resolvedMainWindow() -> NSWindow? {
@@ -529,13 +457,94 @@ final class AppCoordinator: NSObject, ObservableObject {
     }
 
     func presentSettings() {
-        settingsDestination = .section(.general)
-        showSettingsWindow()
+        showMainWindow()
+        guard !isShowingSettings else { return }
+        settingsState = SettingsViewState(
+            model: store.settings,
+            perHostItems: store.perHostSettings,
+            updateSettings: updates.settings
+        )
+        mainPath.append(.settings)
+    }
+
+    func presentPerHostSettings() {
+        presentSettings()
+        guard let settingsState, !settingsState.isSaving else { return }
+        settingsState.section = .network
+        settingsState.isShowingPerHost = true
+    }
+
+    func backFromSettings() {
+        guard let settingsState, !settingsState.isSaving else { return }
+        if settingsState.isShowingPerHost {
+            if settingsState.perHostState.isDirty {
+                pendingSettingsExit = .returnToNetwork
+            } else {
+                settingsState.isShowingPerHost = false
+            }
+        } else {
+            navigate(to: Array(mainPath.dropLast()))
+        }
+    }
+
+    func presentDownloadList() {
+        showMainWindow()
+        if isShowingSettings { navigate(to: []) }
+    }
+
+    func selectFilter(_ filter: DownloadFilter) {
+        if isShowingSettings {
+            navigate(to: [], filter: filter)
+        } else {
+            store.downloadList.filter = filter
+        }
+    }
+
+    // Sidebar, menu and navigation-stack requests must all protect the same draft.
+    func navigate(to path: [MainDestination], filter: DownloadFilter? = nil) {
+        guard path != mainPath else { return }
+        if let settingsState {
+            guard !settingsState.isSaving else { return }
+            if settingsState.isDirty {
+                pendingSettingsExit = .navigate(path, filter: filter)
+                return
+            }
+        }
+        finishNavigation(to: path, filter: filter)
+    }
+
+    private func finishNavigation(to path: [MainDestination], filter: DownloadFilter?) {
+        settingsState = nil
+        if let filter { store.downloadList.filter = filter }
+        mainPath = path
+    }
+
+    func canTerminateWithCurrentSettings() -> Bool {
+        guard let settingsState else { return true }
+        guard !settingsState.isSaving else { return false }
+        guard settingsState.isDirty else { return true }
+        showMainWindow()
+        pendingSettingsExit = .quit
+        return false
+    }
+
+    func discardSettings(for exit: SettingsExit) {
+        pendingSettingsExit = nil
+        switch exit {
+        case let .navigate(path, filter):
+            finishNavigation(to: path, filter: filter)
+        case .returnToNetwork:
+            settingsState?.markPerHostSaved(store.perHostSettings)
+            settingsState?.isShowingPerHost = false
+        case .quit:
+            finishNavigation(to: [], filter: nil)
+            NSApp.terminate(nil)
+        }
     }
 
     func presentQueues() {
         showMainWindow()
-        mainPath = [.queues]
+        navigate(to: [.queues])
     }
 
     func presentBatchDownload() {
@@ -543,19 +552,14 @@ final class AppCoordinator: NSObject, ObservableObject {
         mainSheet = .batchDownload
     }
 
-    func presentPerHostSettings() {
-        settingsDestination = .perHost
-        showSettingsWindow()
-    }
-
     func presentCategories() {
         showMainWindow()
-        mainPath = [.categories]
+        navigate(to: [.categories])
     }
 
     func openDetail(for id: DownloadID) {
         showMainWindow()
-        mainPath = [.downloadDetail(id)]
+        navigate(to: [.downloadDetail(id)])
     }
 
     func closeDetail() {

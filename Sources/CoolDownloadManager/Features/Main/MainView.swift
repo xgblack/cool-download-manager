@@ -26,7 +26,10 @@ struct MainView: View {
                     max: 280
                 )
         } detail: {
-            NavigationStack(path: $coordinator.mainPath) {
+            NavigationStack(path: Binding(
+                get: { coordinator.mainPath },
+                set: { coordinator.navigate(to: $0) }
+            )) {
                 rootContent
                     .navigationTitle(listTitle)
                     .toolbar { workspaceToolbar }
@@ -188,6 +191,10 @@ struct MainView: View {
             QueueView(store: store)
         case .categories:
             CategoryView(store: store)
+        case .settings:
+            if let state = coordinator.settingsState {
+                SettingsView(store: store, coordinator: coordinator, state: state)
+            }
         }
     }
 
@@ -718,10 +725,7 @@ private struct SidebarView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            List(selection: Binding<DownloadFilter?>(
-                get: { downloadList.filter },
-                set: { downloadList.filter = $0 ?? .all }
-            )) {
+            List(selection: filterSelection) {
                 Section("下载") {
                     sidebarItem(.all)
                     sidebarItem(.active)
@@ -768,12 +772,24 @@ private struct SidebarView: View {
             .padding(.vertical, 8)
 
             SidebarUpdateButton(controller: coordinator.updates)
+            SidebarSettingsButton(isSelected: coordinator.isShowingSettings, action: coordinator.presentSettings)
         }
         .background(DownloadVisualStyle.sidebarBackground)
     }
 
+    // Clearing a live list selection also pops the detail stack in NavigationSplitView.
+    // Disconnect it while editing settings so a filter can wait for discard confirmation.
+    private var filterSelection: Binding<DownloadFilter?>? {
+        guard !coordinator.isShowingSettings else { return nil }
+        return Binding(
+            get: { downloadList.filter },
+            set: { if let filter = $0 { coordinator.selectFilter(filter) } }
+        )
+    }
+
+    @ViewBuilder
     private func sidebarItem(_ filter: DownloadFilter, title: String? = nil, image: String? = nil) -> some View {
-        HStack(spacing: 9) {
+        let label = HStack(spacing: 9) {
             Image(systemName: image ?? filter.systemImage)
                 .frame(width: 20, alignment: .center)
                 .accessibilityHidden(true)
@@ -788,8 +804,15 @@ private struct SidebarView: View {
                 .padding(.vertical, 2)
                 .background(Color.primary.opacity(0.04), in: Capsule())
         }
-        .tag(filter)
         .help(title ?? filter.title)
+        if coordinator.isShowingSettings {
+            Button { coordinator.selectFilter(filter) } label: {
+                label.contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        } else {
+            label.tag(filter)
+        }
     }
 
     private func count(for filter: DownloadFilter) -> Int {
@@ -815,6 +838,48 @@ private struct SidebarView: View {
 
     private func isActive(_ record: DownloadRecord) -> Bool {
         record.status == .preparing || record.status == .downloading || record.status == .retrying
+    }
+}
+
+private struct SidebarSettingsButton: View {
+    let isSelected: Bool
+    let action: () -> Void
+    @State private var isHovered = false
+    @Environment(\.appearsActive) private var appearsActive
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 9) {
+                Image(systemName: "gearshape")
+                    .frame(width: 20)
+                Text("设置")
+                Spacer()
+                Text("⌘,")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
+            .foregroundStyle(isSelected && appearsActive ? Color.white : .primary)
+            .padding(.leading, 6)
+            .padding(.trailing, 10)
+            .frame(height: 36)
+            .background(background, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .accessibilityLabel("设置")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .help("设置（⌘,）")
+        .padding(.horizontal, 18)
+        .padding(.bottom, 10)
+    }
+
+    private var background: Color {
+        if isSelected {
+            return appearsActive ? .accentColor : Color(nsColor: .unemphasizedSelectedContentBackgroundColor)
+        }
+        return isHovered ? Color.primary.opacity(0.07) : .clear
     }
 }
 

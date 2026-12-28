@@ -192,6 +192,21 @@ struct NativePageActionRow<Content: View>: View {
     }
 }
 
+extension View {
+    /// Only the buttons carry glass. The scroll view supplies the inset and fades the content beneath.
+    func floatingPageActions<Actions: View>(@ViewBuilder _ actions: @escaping () -> Actions) -> some View {
+        safeAreaBar(edge: .bottom, spacing: 0) {
+            GlassEffectContainer(spacing: 6) {
+                NativePageActionRow(content: actions)
+                    .buttonBorderShape(.capsule)
+                    .buttonStyle(.glass)
+            }
+        }
+        .scrollEdgeEffectStyle(.soft, for: .bottom)
+        .clipped()
+    }
+}
+
 /// Fixed actions sit beside the scrolling content. Keep the background flat
 /// so spacers and status messages never become part of a glass surface.
 struct NativePageActionBar<Content: View>: View {

@@ -86,7 +86,6 @@ final class CoolDownloadManagerAppDelegate: NSObject, NSApplicationDelegate {
         self.scenes = scenes
         NSApplication.shared.addSceneRepresentation(scenes)
         coordinator.configureMainWindowOpener { [weak scenes] in scenes?.environment.openWindow(id: "main") }
-        coordinator.configureSettingsWindowOpener { [weak scenes] in scenes?.environment.openWindow(id: "settings") }
         coordinator.configureAboutWindowOpener { [weak scenes] in scenes?.environment.openWindow(id: "about") }
         let mainMenu = AppMainMenuController(store: store, coordinator: coordinator)
         self.mainMenuController = mainMenu
@@ -137,6 +136,7 @@ final class CoolDownloadManagerAppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !terminationInProgress else { return .terminateLater }
         guard let store, let coordinator else { return .terminateNow }
+        guard coordinator.canTerminateWithCurrentSettings() else { return .terminateCancel }
         terminationInProgress = true
         instance.beginStopping()
         Task { @MainActor [self] in
@@ -180,15 +180,5 @@ struct CoolDownloadManagerScenes: Scene {
         .windowResizability(.contentSize)
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
-        WindowGroup("下载管理器", id: "settings") {
-            SettingsView(store: store, coordinator: coordinator)
-                .background {
-                    WindowAccessor { window in
-                        coordinator.registerSettingsWindow(window)
-                    }
-                }
-        }
-        .defaultSize(width: 1_160, height: 760)
-        .defaultLaunchBehavior(.suppressed)
     }
 }
