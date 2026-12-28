@@ -391,7 +391,7 @@ struct DownloadProgressView: View {
     }
 
     private var actionBar: some View {
-        NativePageActionBar(usesGlass: true) {
+        NativePageActionBar {
             if requiresSourceRefresh {
                 Button("更新来源", systemImage: "link.badge.plus") {
                     coordinator.openDetail(for: currentRecord.id)

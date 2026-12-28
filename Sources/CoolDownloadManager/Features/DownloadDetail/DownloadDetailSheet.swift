@@ -52,7 +52,15 @@ struct DownloadDetailSheet: View {
                     }
                 }
             }
-            actionBar
+            .safeAreaBar(edge: .bottom, spacing: 0) {
+                GlassEffectContainer(spacing: 6) {
+                    actionBar
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 10)
+            }
+            .scrollEdgeEffectStyle(.soft, for: .bottom)
+            .clipped()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -441,7 +449,7 @@ struct DownloadDetailSheet: View {
     }
 
     private var actionBar: some View {
-        NativePageActionBar {
+        HStack(spacing: 10) {
             Button("分享二维码", systemImage: "qrcode") { coordinator.presentQRCodeShare(for: record) }
             if canShowProgress {
                 Button("显示下载进度", systemImage: "chart.bar.xaxis") {
@@ -459,6 +467,7 @@ struct DownloadDetailSheet: View {
                         }
                         OpenWithMenu(record: record, coordinator: coordinator)
                     }
+                    .menuStyle(.button)
                 } else {
                     Button("打开文件", systemImage: "arrow.up.right.square") {
                         coordinator.openFile(record)
@@ -468,7 +477,7 @@ struct DownloadDetailSheet: View {
                     }
                 }
             }
-            Spacer()
+            Spacer(minLength: 20)
             if requiresSourceRefresh {
                 Button(
                     viewState.isPatchingSource ? "更新中…" : "更新来源",
@@ -476,7 +485,7 @@ struct DownloadDetailSheet: View {
                 ) {
                     updateSource()
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.glassProminent)
                 .disabled(viewState.isPatchingSource || viewState.sourceLink
                     .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             } else {
@@ -507,7 +516,7 @@ struct DownloadDetailSheet: View {
             }
             if viewState.tab == .info {
                 FileQuickActionButton(record: record, coordinator: coordinator)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.glassProminent)
             } else {
                 FileQuickActionButton(record: record, coordinator: coordinator)
             }
@@ -515,10 +524,13 @@ struct DownloadDetailSheet: View {
                 Button(viewState.isSaving ? "保存中…" : "保存下载设置") {
                     saveTaskSettings()
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.glassProminent)
                 .disabled(viewState.isSaving)
             }
         }
+        .controlSize(.large)
+        .buttonBorderShape(.capsule)
+        .buttonStyle(.glass)
         .disabled(viewState.isPatchingSource)
     }
 

@@ -165,44 +165,22 @@ struct NativePageSurface<Content: View>: View {
     }
 }
 
+/// Fixed actions sit beside the scrolling content. Keep the background flat
+/// so spacers and status messages never become part of a glass surface.
 struct NativePageActionBar<Content: View>: View {
-    let usesGlass: Bool
     @ViewBuilder let content: () -> Content
 
-    init(usesGlass: Bool = true, @ViewBuilder content: @escaping () -> Content) {
-        self.usesGlass = usesGlass
-        self.content = content
-    }
-
     var body: some View {
-        Group {
-            if usesGlass {
-                HStack(spacing: 10) {
-                    content()
-                }
-                .padding(.horizontal, 18)
-                .padding(.vertical, 10)
-                .frame(maxWidth: .infinity, minHeight: NativePageLayout.actionBarHeight)
-                .modifier(LiquidGlassActionSurface(shape: RoundedRectangle(
-                    cornerRadius: LiquidGlassMetrics.actionCornerRadius,
-                    style: .continuous
-                )))
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-            } else {
-                VStack(spacing: 0) {
-                    Divider()
-                    HStack(spacing: 10) {
-                        content()
-                    }
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 10)
-                    .frame(maxWidth: .infinity, minHeight: NativePageLayout.actionBarHeight)
-                }
-                .background(DownloadVisualStyle.contentBackground)
+        VStack(spacing: 0) {
+            Divider()
+            HStack(spacing: 10) {
+                content()
             }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: NativePageLayout.actionBarHeight)
         }
-        .frame(maxWidth: .infinity)
+        .background(DownloadVisualStyle.contentBackground)
     }
 }
 

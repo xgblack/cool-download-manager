@@ -56,7 +56,7 @@ struct CompletionView: View {
     }
 
     private var actionBar: some View {
-        NativePageActionBar(usesGlass: true) {
+        NativePageActionBar {
             Button("重新下载", systemImage: "arrow.clockwise") {
                 store.redownload(id: currentRecord.id)
                 onClose()

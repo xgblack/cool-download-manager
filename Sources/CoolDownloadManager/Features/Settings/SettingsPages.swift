@@ -929,7 +929,7 @@ struct SettingsActionBar: View {
     let onSave: () -> Void
 
     var body: some View {
-        NativePageActionBar(usesGlass: true) {
+        NativePageActionBar {
             Spacer()
             Button("恢复默认", action: onReset)
                 .buttonStyle(.bordered)
