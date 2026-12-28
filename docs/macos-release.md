@@ -4,40 +4,30 @@
 
 ## 版本约定
 
-- `VERSION` 是用户可见的产品版本，固定使用三个数字组成的 `主版本.次版本.修订版本`。
-- `BUILD_NUMBER` 是只增不减的纯数字，写入 `CFBundleVersion`。Sparkle 使用它判断更新顺序，因此即使产品版本不变，构建号也不能回退。
-- `CFBundleShortVersionString` 使用 `VERSION`；`CFBundleVersion` 使用 `BUILD_NUMBER`。
+- 根目录的 `VERSION` 是唯一维护的版本文件。使用 `主版本.次版本.修订版本`，各段为无前导零的非负整数，写入 `CFBundleShortVersionString`。
+- 递增、打包和发布脚本共用 [macos_version.py](../scripts/macos_version.py)，按 `主版本 × 10000 + 次版本 × 100 + 修订版本` 计算 `CFBundleVersion`。主版本使用自然位数。次版本和修订版本分别限于 0～99，越界时脚本报错，由维护者选择要升级的上一级版本。
+- 例如 `1.2.2 → 10202`、`1.10.0 → 11000`、`9.99.99 → 99999`、`10.0.0 → 100000`。构建号须为有符号 64 位正整数。Sparkle 通过它判断更新顺序，同一版本重复打包会得到相同构建号。
 - Git tag 使用 `v<产品版本>`，例如 `VERSION=1.0.5` 对应 `v1.0.5`。同一个 tag 和同一个发布资产不覆盖重用。
 - 当前稳定 feed 不发布 beta/RC。若以后需要预发布，应增加独立 Sparkle channel 和独立 feed，不能让 GitHub `latest` 把预发布推送给稳定用户。
 - Core Data schema、REST API 和 Native Messaging 协议版本独立维护，不用应用构建号代替。
 
-### 提高版本号时需要修改的文件
+### 升级版本
 
-每次发布新版本时，提交前只需要同步修改以下两个版本元数据文件：
-
-1. `VERSION`：写入用户可见的三段式产品版本，例如 `1.0.11`。
-2. `BUILD_NUMBER`：写入严格大于所有历史 `v*` 发布标签的纯数字构建号，例如 `1011`。
-
-`Info.plist` 中的 `CFBundleShortVersionString` 和 `CFBundleVersion` 由
-`scripts/package-macos.sh` 根据这两个文件自动写入，不需要手工修改。提交后再创建匹配的
-Git 标签 `v<版本>`；标签不是版本文件，不要直接移动或复用已有标签。
-
-每次调整版本号都需要在提交前验证打包：确认构建号严格大于历史发布值，检查
-`release-macos.yml` 的标签与版本参数一致，运行 `./scripts/package-macos.sh --zip --dmg`，
-并检查生成的 `.app`、ZIP 和 DMG 中的版本与签名。本地通过只代表本地打包验证通过；
-GitHub Actions 是否成功需以对应标签的实际运行结果为准。
-
-发布前至少执行：
+在仓库根目录刷新标签。默认递增修订版本，升级次版本或主版本时使用 `--part 2` 或 `--part 1`。如果已手动更新 `VERSION`，直接执行 `--check`，避免重复递增。
 
 ```sh
-printf '1.0.5\n' > VERSION
-printf '1005\n' > BUILD_NUMBER
-git add VERSION BUILD_NUMBER
-git commit -m "chore(release): prepare v1.0.5"
-git tag -a v1.0.5 -m "酷的下载管理器 v1.0.5"
+git fetch origin --tags
+python3 .agents/skills/cooldm-bump-version/scripts/bump_version.py --dry-run
+python3 .agents/skills/cooldm-bump-version/scripts/bump_version.py
+python3 .agents/skills/cooldm-bump-version/scripts/bump_version.py --check
+env -u CDM_VERSION ./scripts/package-macos.sh --zip --dmg
 ```
 
-实际写入版本文件时请使用 `apply_patch` 或编辑器；上面的命令只展示值和 tag 约定。
+检查生成的应用、ZIP 和 DMG 中的版本与签名。确认无误后，将 `VERSION` 随代码提交，再对该提交创建对应的 `v<版本>` 标签。打包脚本自动写入并核对应用的 `Info.plist`，无需手改模板。GitHub Actions 是否成功以对应标签的实际运行结果为准。
+
+从 `1.2.2` 起，发布检查从新标签的 `VERSION` 推算构建号。旧标签保留其 `BUILD_NUMBER` 原值，例如 `v1.2.1` 仍为 `1113`。没有这两项元数据的上游标签不参与比较。新版本和构建号都必须高于历史发布值，避免切换编号规则后把旧版误推给用户。
+
+修改版本逻辑后，可单独运行 `python3 -B -m unittest discover -s scripts/tests -p 'test_macos_version.py'`。
 
 ## 密钥
 
@@ -136,12 +126,12 @@ DEVELOPER_DIR="/Applications/Xcode-beta.app/Contents/Developer" \
 
 ```sh
 SPARKLE_ED25519_PRIVATE_KEY="$PRIVATE_KEY_SECRET" \
-  ./scripts/publish-macos.sh --version 1.0.5 --build-number 1005
+  ./scripts/publish-macos.sh
 ```
 
 只有明确需要上传时才加 `--publish`。脚本的上传顺序固定为：
 
-1. 构建并测试。
+1. 构建应用、浏览器通信组件和命令行工具。
 2. ad-hoc 签名 `.app`，生成 ZIP 和手工 DMG。
 3. 对 ZIP 生成 enclosure Ed25519 签名，并生成签名 appcast。
 4. 创建 draft GitHub Release。
@@ -150,24 +140,22 @@ SPARKLE_ED25519_PRIVATE_KEY="$PRIVATE_KEY_SECRET" \
 
 `--publish` 要求本地和远端都已经存在对应 tag，并拒绝覆盖已有 Release；脚本传给 `gh release create` 的 `--verify-tag` 会阻止 GitHub 从默认分支偷偷创建 tag。发布完成时显式设置该 Release 为 Latest，确保稳定 `latest/download/appcast.xml` 指向刚发布的 feed。上传失败时 Release 保持 draft，稳定 URL 不会提前指向不完整资产。发布模式禁止 `--skip-build`，避免把旧的 Xcode 产物发布到新 tag。
 
-`--publish` 还要求 tag 指向当前 `HEAD`，提交后的 `VERSION`/`BUILD_NUMBER` 与发布参数一致，且
-`BUILD_NUMBER` 大于所有带有构建号的历史 `v*` tag。构建号输入不是 CI 生成的临时值；若通过
-workflow 手工填写，必须与 tag 中提交的 `BUILD_NUMBER` 文件相同。
+本地试包可通过 `--version` 或 `CDM_VERSION` 指定产品版本，构建号随之计算。原有调用方应移除 `--build-number` 和 `CDM_BUILD_NUMBER`。正式发布时版本必须与提交的 `VERSION` 一致，历史比较仅排除本次发布标签。
 
 发布门禁还包括：工作树必须干净、tag 必须解析到当前 `HEAD`、tag 必须严格匹配
 `v<version>`，并且目标 GitHub Release 不能已经存在。脚本会先在本地完成构建、DMG、ZIP
 签名和 appcast 验签，再创建 draft；不会用 `--clobber` 覆盖历史资产。发布后发现问题时，
 不要移动或重用旧 tag，也不要覆盖历史 Release；Sparkle 的版本比较不会可靠地把用户降级。
-当前回滚方式是提交修复并发布更高的产品版本和构建号（例如 `1.0.6/1006`）。
+需要回滚时，提交修复并发布更高的产品版本，例如从 `1.2.2` 升至 `1.2.3`，构建号随之升至 `10203`。
 
 ## CI 自动发布
 
 `.github/workflows/release-macos.yml` 在推送 `v*` tag 或手工触发时运行，要求：
 
-- runner 提供 Xcode 27 和 macOS 27 SDK；
+- runner 提供 Python 3、Xcode 27 和 macOS 27 SDK；
 - 仓库 Secret `SPARKLE_ED25519_PRIVATE_KEY` 与 `SUPublicEDKey` 匹配；
 - workflow 具有 `contents: write` 权限；
-- 测试、包签名、appcast 签名和包结构验证全部成功后才上传 Release。
+- 包签名、appcast 签名和包结构验证全部成功后才上传 Release。测试由独立工作流执行。
 
 手工触发时必须在 `release_tag` 输入中选择已经推送的 `v<version>` tag；workflow 会检出该
 tag，而不是使用触发页面所在的分支。`version`（如填写）必须与 tag 去掉 `v` 后的值完全一致，

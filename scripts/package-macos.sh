@@ -8,9 +8,7 @@ OUTPUT_DIR="$ROOT_DIR/dist"
 DERIVED_DATA_DIR="$ROOT_DIR/.build/XcodePackageData"
 SIGNING_IDENTITY="${CDM_SIGNING_IDENTITY:--}"
 VERSION_FILE="$ROOT_DIR/VERSION"
-BUILD_NUMBER_FILE="$ROOT_DIR/BUILD_NUMBER"
-VERSION=""
-BUILD_NUMBER=""
+VERSION="${CDM_VERSION:-}"
 DMG_BACKGROUND_FILE="$ROOT_DIR/packaging/macos/DMGBackground.png"
 MAKE_ZIP=0
 MAKE_DMG=0
@@ -30,8 +28,7 @@ Options:
   --configuration <Debug|Release>  Build configuration (default: Release)
   --output <directory>             Output directory (default: dist)
   --derived-data <directory>       Xcode derived data directory
-  --version <version>              CFBundleShortVersionString
-  --build-number <number>          Monotonically increasing CFBundleVersion
+  --version <version>              Product version (default: VERSION), also determines CFBundleVersion
   --signing-identity <identity>    codesign identity; '-' means ad hoc
   --no-sign                        Leave the bundle unsigned
   --zip                            Also create a zip archive
@@ -44,7 +41,6 @@ Environment:
   CDM_DEVELOPER_DIR                Same override when DEVELOPER_DIR is unset
   CDM_SIGNING_IDENTITY             Default signing identity
   CDM_VERSION                      Default product version
-  CDM_BUILD_NUMBER                 Default build number
 EOF
 }
 
@@ -73,11 +69,6 @@ while [[ $# -gt 0 ]]; do
         --version)
             [[ $# -ge 2 ]] || die "Missing value for --version"
             VERSION="$2"
-            shift 2
-            ;;
-        --build-number)
-            [[ $# -ge 2 ]] || die "Missing value for --build-number"
-            BUILD_NUMBER="$2"
             shift 2
             ;;
         --signing-identity)
@@ -120,22 +111,9 @@ esac
 
 if [[ -z "$VERSION" ]]; then
     [[ -f "$VERSION_FILE" ]] || die "Missing version file: $VERSION_FILE"
-    VERSION="$(tr -d '[:space:]' < "$VERSION_FILE")"
-    VERSION="${CDM_VERSION:-$VERSION}"
+    VERSION="$(cat "$VERSION_FILE")"
 fi
-
-if [[ -z "$BUILD_NUMBER" ]]; then
-    [[ -f "$BUILD_NUMBER_FILE" ]] || die "Missing build number file: $BUILD_NUMBER_FILE"
-    BUILD_NUMBER="$(tr -d '[:space:]' < "$BUILD_NUMBER_FILE")"
-    BUILD_NUMBER="${CDM_BUILD_NUMBER:-$BUILD_NUMBER}"
-fi
-
-if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-    die "Version must contain three numeric components (for example 1.0.5): $VERSION"
-fi
-if [[ ! "$BUILD_NUMBER" =~ ^[0-9]+$ ]]; then
-    die "Build number must contain only digits: $BUILD_NUMBER"
-fi
+BUILD_NUMBER="$(python3 "$ROOT_DIR/scripts/macos_version.py" -- "$VERSION")"
 
 if [[ "$MAKE_DMG" -eq 1 ]]; then
     if ! command -v create-dmg >/dev/null 2>&1; then

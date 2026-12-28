@@ -5,13 +5,9 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUTPUT_DIR="$ROOT_DIR/dist"
 DERIVED_DATA_DIR="$ROOT_DIR/.build/XcodePackageData"
 VERSION_FILE="$ROOT_DIR/VERSION"
-BUILD_NUMBER_FILE="$ROOT_DIR/BUILD_NUMBER"
 REPOSITORY="${CDM_GITHUB_REPOSITORY:-xgblack/cool-download-manager}"
 SPARKLE_ACCOUNT="${SPARKLE_ED25519_KEYCHAIN_ACCOUNT:-ed25519}"
-VERSION=""
-BUILD_NUMBER=""
-VERSION="${CDM_VERSION:-$VERSION}"
-BUILD_NUMBER="${CDM_BUILD_NUMBER:-$BUILD_NUMBER}"
+VERSION="${CDM_VERSION:-}"
 RELEASE_TAG=""
 NOTES_FILE=""
 PUBLISH=0
@@ -26,8 +22,7 @@ publishes a GitHub Release. Publishing is opt-in; without --publish all assets
 stay local.
 
 Options:
-  --version <version>              Product version (default: VERSION)
-  --build-number <number>          Monotonic build number (default: BUILD_NUMBER)
+  --version <version>              Product version (default: VERSION), also determines CFBundleVersion
   --output <directory>             Artifact directory (default: dist)
   --derived-data <directory>       Xcode derived data directory
   --repository <owner/name>        GitHub repository
@@ -44,7 +39,7 @@ Environment:
   SPARKLE_GENERATE_APPCAST         Explicit path to Sparkle generate_appcast
   SPARKLE_ED25519_KEYCHAIN_ACCOUNT Keychain account when the secret is omitted
   CDM_GITHUB_REPOSITORY            GitHub repository (default: xgblack/cool-download-manager)
-  CDM_VERSION, CDM_BUILD_NUMBER
+  CDM_VERSION                      Default product version
 EOF
 }
 
@@ -58,11 +53,6 @@ while [[ $# -gt 0 ]]; do
         --version)
             [[ $# -ge 2 ]] || die "Missing value for --version"
             VERSION="$2"
-            shift 2
-            ;;
-        --build-number)
-            [[ $# -ge 2 ]] || die "Missing value for --build-number"
-            BUILD_NUMBER="$2"
             shift 2
             ;;
         --output)
@@ -117,15 +107,10 @@ done
 
 if [[ -z "$VERSION" ]]; then
     [[ -f "$VERSION_FILE" ]] || die "Missing version file: $VERSION_FILE"
-    VERSION="$(tr -d '[:space:]' < "$VERSION_FILE")"
-fi
-if [[ -z "$BUILD_NUMBER" ]]; then
-    [[ -f "$BUILD_NUMBER_FILE" ]] || die "Missing build number file: $BUILD_NUMBER_FILE"
-    BUILD_NUMBER="$(tr -d '[:space:]' < "$BUILD_NUMBER_FILE")"
+    VERSION="$(cat "$VERSION_FILE")"
 fi
 
-[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "Product version must contain three numeric components: $VERSION"
-[[ "$BUILD_NUMBER" =~ ^[0-9]+$ ]] || die "Build number must contain only digits: $BUILD_NUMBER"
+BUILD_NUMBER="$(python3 "$ROOT_DIR/scripts/macos_version.py" -- "$VERSION")"
 [[ "$REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die "Invalid GitHub repository: $REPOSITORY"
 
 if [[ -z "$RELEASE_TAG" ]]; then
@@ -156,27 +141,9 @@ validate_publish_preflight() {
     [[ "$TAG_COMMIT" == "$HEAD_COMMIT" ]] || die "Release tag $RELEASE_TAG does not point to HEAD"
 
     [[ -f "$VERSION_FILE" ]] || die "Missing version file: $VERSION_FILE"
-    [[ -f "$BUILD_NUMBER_FILE" ]] || die "Missing build number file: $BUILD_NUMBER_FILE"
-    SOURCE_VERSION="$(tr -d '[:space:]' < "$VERSION_FILE")"
-    SOURCE_BUILD_NUMBER="$(tr -d '[:space:]' < "$BUILD_NUMBER_FILE")"
+    SOURCE_VERSION="$(cat "$VERSION_FILE")"
     [[ "$SOURCE_VERSION" == "$VERSION" ]] || die "VERSION file does not match release version: $SOURCE_VERSION != $VERSION"
-    [[ "$SOURCE_BUILD_NUMBER" == "$BUILD_NUMBER" ]] || die "BUILD_NUMBER file does not match release build number: $SOURCE_BUILD_NUMBER != $BUILD_NUMBER"
-
-    MAX_PREVIOUS_BUILD=0
-    MAX_PREVIOUS_TAG=""
-    while IFS= read -r tag; do
-        [[ "$tag" == "$RELEASE_TAG" ]] && continue
-        tag_build="$(git show "$tag:BUILD_NUMBER" 2>/dev/null | tr -d '[:space:]' || true)"
-        [[ "$tag_build" =~ ^[0-9]+$ ]] || continue
-        if (( 10#$tag_build > 10#$MAX_PREVIOUS_BUILD )); then
-            MAX_PREVIOUS_BUILD="$tag_build"
-            MAX_PREVIOUS_TAG="$tag"
-        fi
-    done < <(git for-each-ref --format='%(refname:short)' 'refs/tags/v*')
-
-    if (( 10#$BUILD_NUMBER <= 10#$MAX_PREVIOUS_BUILD )); then
-        die "Build number must be greater than previous release $MAX_PREVIOUS_TAG ($MAX_PREVIOUS_BUILD): $BUILD_NUMBER"
-    fi
+    python3 "$ROOT_DIR/scripts/macos_version.py" --check-release -- "$VERSION" >/dev/null
 
     if gh release view "$RELEASE_TAG" --repo "$REPOSITORY" >/dev/null 2>&1; then
         die "GitHub Release already exists for $RELEASE_TAG; refusing to overwrite it"
@@ -189,7 +156,6 @@ fi
 
 PACKAGE_ARGS=(
     --version "$VERSION"
-    --build-number "$BUILD_NUMBER"
     --output "$OUTPUT_DIR"
     --derived-data "$DERIVED_DATA_DIR"
     --zip

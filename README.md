@@ -277,13 +277,13 @@ brew install create-dmg
 ./scripts/package-macos.sh --dmg --zip
 ```
 
-产物输出到 `dist/`。脚本默认读取根目录的 `VERSION` 和 `BUILD_NUMBER`，生成 ad-hoc 签名的 `.app`。ZIP 是 Sparkle 更新归档，DMG 只用于用户手工挂载并拖到“应用程序”；两者都不会要求 Developer ID：
+只需维护根目录的 `VERSION`。打包脚本用 Python 3 自动计算构建号，例如 `1.2.2` 对应 `10202`，`10.0.0` 对应 `100000`。产物输出到 `dist/`，包括 ad-hoc 签名的 `.app`、用于 Sparkle 更新的 ZIP 和手工安装用的 DMG。
 
 生成 Ed25519 签名 appcast（私钥只从钥匙串账户或环境变量读取，不写入仓库）：
 
 ```sh
 SPARKLE_ED25519_PRIVATE_KEY="$PRIVATE_KEY_SECRET" \
-  ./scripts/publish-macos.sh --version 1.0.5 --build-number 1005
+  ./scripts/publish-macos.sh
 ```
 
 只有确认对应 `v<version>` Git tag 已推送且希望上传到 GitHub Releases 时才加 `--publish`。完整的版本、密钥、资产、回滚和 CI 约定见 [macOS 发布与更新](docs/macos-release.md)。

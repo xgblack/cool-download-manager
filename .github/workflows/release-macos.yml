@@ -14,10 +14,6 @@ on:
         description: "Product version; on a tag this is inferred from the tag"
         required: false
         type: string
-      build_number:
-        description: "Optional monotonically increasing build number"
-        required: false
-        type: string
 
 permissions:
   contents: write
@@ -100,7 +96,6 @@ jobs:
           SPARKLE_ED25519_PRIVATE_KEY: ${{ secrets.SPARKLE_ED25519_PRIVATE_KEY }}
           RELEASE_TAG_INPUT: ${{ inputs.release_tag }}
           RELEASE_VERSION_INPUT: ${{ inputs.version }}
-          RELEASE_BUILD_NUMBER_INPUT: ${{ inputs.build_number }}
         run: |
           set -euo pipefail
           [[ -n "${SPARKLE_ED25519_PRIVATE_KEY:-}" ]] || {
@@ -119,8 +114,4 @@ jobs:
             exit 1
           }
 
-          args=(--publish --release-tag "$release_tag" --version "$version")
-          if [[ -n "${RELEASE_BUILD_NUMBER_INPUT:-}" ]]; then
-            args+=(--build-number "$RELEASE_BUILD_NUMBER_INPUT")
-          fi
-          ./scripts/publish-macos.sh "${args[@]}"
+          ./scripts/publish-macos.sh --publish --release-tag "$release_tag" --version "$version"
