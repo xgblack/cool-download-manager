@@ -771,8 +771,11 @@ private struct SidebarView: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 8)
 
-            SidebarUpdateButton(controller: coordinator.updates)
-            SidebarSettingsButton(isSelected: coordinator.isShowingSettings, action: coordinator.presentSettings)
+            SidebarFooter(
+                updates: coordinator.updates,
+                isSettingsSelected: coordinator.isShowingSettings,
+                openSettings: coordinator.presentSettings
+            )
         }
         .background(DownloadVisualStyle.sidebarBackground)
     }
@@ -841,42 +844,42 @@ private struct SidebarView: View {
     }
 }
 
-private struct SidebarSettingsButton: View {
-    let isSelected: Bool
-    let action: () -> Void
+struct SidebarFooter: View {
+    let updates: AppUpdateController
+    let isSettingsSelected: Bool
+    let openSettings: () -> Void
     @State private var isHovered = false
     @Environment(\.appearsActive) private var appearsActive
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 9) {
-                Image(systemName: "gearshape")
-                    .frame(width: 20)
-                Text("设置")
-                Spacer()
-                Text("⌘,")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
+        HStack(spacing: 6) {
+            Button(action: openSettings) {
+                HStack(spacing: 9) {
+                    Image(systemName: "gearshape")
+                        .frame(width: 20)
+                    Text("设置").lineLimit(1)
+                }
+                .foregroundStyle(isSettingsSelected && appearsActive ? Color.white : .primary)
+                .padding(.leading, 6)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .background(settingsBackground, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .contentShape(Rectangle())
             }
-            .foregroundStyle(isSelected && appearsActive ? Color.white : .primary)
-            .padding(.leading, 6)
-            .padding(.trailing, 10)
-            .frame(height: 36)
-            .background(background, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .onHover { isHovered = $0 }
+            .accessibilityLabel("设置")
+            .accessibilityAddTraits(isSettingsSelected ? .isSelected : [])
+            .help("设置")
+
+            SidebarUpdateButton(controller: updates)
         }
-        .buttonStyle(.plain)
-        .onHover { isHovered = $0 }
-        .accessibilityLabel("设置")
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .help("设置（⌘,）")
+        .frame(height: 36)
         .padding(.horizontal, 18)
         .padding(.bottom, 10)
     }
 
-    private var background: Color {
-        if isSelected {
+    private var settingsBackground: Color {
+        if isSettingsSelected {
             return appearsActive ? .accentColor : Color(nsColor: .unemphasizedSelectedContentBackgroundColor)
         }
         return isHovered ? Color.primary.opacity(0.07) : .clear

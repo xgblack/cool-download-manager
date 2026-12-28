@@ -488,7 +488,7 @@ struct UpdateRoutingTests {
         #expect(storage.data(forKey: UpdateRestartRecovery.key) == nil)
     }
 
-    @Test("侧栏更新按钮浅深色渲染", .enabled(if: ProcessInfo.processInfo.environment["COOLDM_UPDATE_UI_SNAPSHOT"] == "1"))
+    @Test("侧栏底部设置和更新按钮浅深色渲染", .enabled(if: ProcessInfo.processInfo.environment["COOLDM_UPDATE_UI_SNAPSHOT"] == "1"))
     func sidebarSnapshots() async throws {
         let fixture = try UpdateCycleFixture()
         defer { fixture.close() }
@@ -503,23 +503,23 @@ struct UpdateRoutingTests {
         preparing.archiveDownloaded(release)
         let ready = AppUpdateController()
         ready.readyToInstall(release, handler: {})
-        let rows = [("切换线路：侧栏隐藏", fixture.controller), ("发现新版本", available),
-                    ("下载完成，正在准备", preparing), ("准备好安装", ready)]
+        let rows = [fixture.controller, available, preparing, ready]
         let folder = ProcessInfo.processInfo.environment["COOLDM_UPDATE_UI_SNAPSHOT_DIR"] ?? "/tmp"
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         for scheme in [ColorScheme.light, .dark] {
-            let view = VStack(alignment: .leading, spacing: 16) {
-                ForEach(rows.indices, id: \.self) { index in
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(rows[index].0).font(.caption).foregroundStyle(.secondary)
-                        SidebarUpdateButton(controller: rows[index].1)
+            let view = HStack(spacing: 0) {
+                ForEach([220, 280], id: \.self) { width in
+                    VStack(spacing: 0) {
+                        ForEach(rows.indices, id: \.self) { index in
+                            SidebarFooter(updates: rows[index], isSettingsSelected: width == 220, openSettings: {})
+                        }
                     }
+                    .frame(width: CGFloat(width))
                 }
             }
-            .padding(20)
-            .frame(width: 300)
+            .padding(.top, 10)
+            .background(DownloadVisualStyle.sidebarBackground)
             .environment(\.colorScheme, scheme)
-            .background(scheme == .light ? Color(white: 0.94) : Color(white: 0.16))
             // ProgressView contains an AppKit control, which ImageRenderer
             // replaces with an unsupported-view symbol. Capture its native host.
             _ = NSApplication.shared
