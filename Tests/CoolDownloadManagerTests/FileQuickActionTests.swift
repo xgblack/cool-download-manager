@@ -224,6 +224,22 @@ struct FileInstallationTests {
 @Suite("File quick actions")
 @MainActor
 struct FileQuickActionTests {
+    @Test("A folder without search permission reports an access problem rather than a missing file",
+          .enabled(if: geteuid() != 0, "Root bypasses directory permissions"))
+    func inaccessibleFile() throws {
+        let fixture = try QuickActionFixture()
+        defer { fixture.recycle() }
+        let folder = fixture.source.deletingLastPathComponent()
+        let record = fixture.record()
+        let manager = FileManager.default
+        let mode = try #require(try manager.attributesOfItem(atPath: folder.path)[.posixPermissions])
+        try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: folder.path)
+        let failure = DownloadFileOpener.validationError(for: record)
+        try manager.setAttributes([.posixPermissions: mode], ofItemAtPath: folder.path)
+        #expect(failure?.contains("权限") == true)
+        #expect(DownloadFileOpener.validationError(for: record) == nil)
+    }
+
     @Test("Installation replaces its completion in place, preserves other downloads and can be hidden and reopened")
     func reusesCompletionWindow() async throws {
         let app = NSApplication.shared
@@ -272,6 +288,18 @@ struct FileQuickActionTests {
         await retry.task?.value
         #expect(panels().count == 1)
         #expect(retry.primaryAction == .retry)
+
+        // A failed retry belongs to this result, even if its source disappeared.
+        let reopened = try #require(panels().first)
+        let reopenedFrame = reopened.frame
+        try FileManager.default.moveItem(at: fixture.source, to: fixture.root.appendingPathComponent("Moved.app"))
+        var openedMainWindow = false
+        coordinator.configureMainWindowOpener { openedMainWindow = true }
+        var failure: String?
+        coordinator.startFileQuickAction(first) { failure = $0 }
+        #expect(failure?.isEmpty == false)
+        #expect(!openedMainWindow && coordinator.noticeMessage == nil && store.downloadList.errorMessage == nil)
+        #expect(panels() == [reopened] && reopened.frame == reopenedFrame)
     }
 
     @Test("Recognition excludes unfinished downloads and fake app files")

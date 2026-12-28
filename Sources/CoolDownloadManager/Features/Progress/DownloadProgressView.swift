@@ -155,14 +155,7 @@ struct DownloadProgressView: View {
         } message: {
             Text("将停止“\(currentRecord.name)”的下载。仅删除记录会保留临时文件；同时删除临时文件会将其移到废纸篓。")
         }
-        .alert("无法删除下载", isPresented: Binding(
-            get: { viewState.errorMessage != nil },
-            set: { if !$0 { viewState.errorMessage = nil } }
-        )) {
-            Button("确定", role: .cancel) {}
-        } message: {
-            Text(viewState.errorMessage ?? "请重试。")
-        }
+        .nativeMessageSheet("无法删除下载", subtitle: currentRecord.name, message: $viewState.errorMessage)
     }
 
     private var header: some View {

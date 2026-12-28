@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import SwiftUI
 import UniformTypeIdentifiers
 import CoolDownloadCore
@@ -47,10 +48,23 @@ enum DownloadFileOpener {
 
     static func validationError(for record: DownloadRecord) -> String? {
         guard record.status == .completed else { return "下载尚未完成，暂时无法打开文件。" }
-        guard FileManager.default.fileExists(atPath: record.destinationURL.path) else {
-            return "下载文件已被移动或删除，无法打开。"
+        return accessError(for: record.destinationURL, missing: "下载文件已被移动或删除，无法打开。")
+    }
+
+    private static func accessError(for url: URL, missing: String) -> String? {
+        // fileExists also returns false when a parent directory denies traversal.
+        var info = stat()
+        guard stat(url.path, &info) != 0 else { return nil }
+        let code = errno
+        switch code {
+        case EACCES, EPERM:
+            return "没有访问权限。请检查文件及所在文件夹的权限。"
+        case ENOENT, ENOTDIR:
+            return missing
+        default:
+            let error = NSError(domain: NSPOSIXErrorDomain, code: Int(code))
+            return "无法访问文件。\(error.localizedDescription)"
         }
-        return nil
     }
 
     static func open(_ record: DownloadRecord, application: URL? = nil, completion: @escaping @MainActor (String?) -> Void) {
@@ -70,8 +84,8 @@ enum DownloadFileOpener {
     }
 
     static func openURL(_ url: URL, application: URL? = nil, completion: @escaping @MainActor (String?) -> Void) {
-        guard FileManager.default.fileExists(atPath: url.path) else {
-            completion("文件已被移动或删除，无法打开。")
+        if let error = accessError(for: url, missing: "文件可能已被移动或删除。请恢复到原位置后再试。") {
+            completion(error)
             return
         }
         let report: @Sendable (NSRunningApplication?, Error?) -> Void = { _, error in
@@ -134,7 +148,7 @@ struct OpenWithMenu: View {
     private func report(_ message: String?) {
         if let message {
             if let onFailure { onFailure(message) }
-            else { coordinator.showNotice(message) }
+            else { coordinator.showFileError(message) }
         } else { onOpened?() }
     }
 }

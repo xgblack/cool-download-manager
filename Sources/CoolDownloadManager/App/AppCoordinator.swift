@@ -585,6 +585,11 @@ final class AppCoordinator: NSObject, ObservableObject {
         noticeMessage = message
     }
 
+    func showFileError(_ message: String) {
+        showMainWindow()
+        store.downloadList.errorMessage = message
+    }
+
     func startUpdaterIfConfigured() {
         updates.startIfConfigured()
     }
@@ -602,18 +607,18 @@ final class AppCoordinator: NSObject, ObservableObject {
     func openFile(_ record: DownloadRecord) {
         guard record.status == .completed else { return }
         DownloadFileOpener.open(record) { [weak self] message in
-            if let message { self?.showNotice(message) }
+            if let message { self?.showFileError(message) }
         }
     }
 
-    func startFileQuickAction(_ record: DownloadRecord) {
+    func startFileQuickAction(_ record: DownloadRecord, onFailure: ((String) -> Void)? = nil) {
         guard let current = store.downloadList.record(id: record.id),
               current.status == .completed else {
-            showNotice("下载记录已变更，请重新选择已完成的任务。")
+            (onFailure ?? showFileError)("下载记录已变更，请重新选择已完成的任务。")
             return
         }
         guard let session = fileActions.start(current) else {
-            showNotice("文件已被移动、删除，或不支持快速安装。")
+            (onFailure ?? showFileError)("文件已被移动、删除，或不支持快速安装。")
             return
         }
         showFileQuickAction(session, for: current)
@@ -622,13 +627,13 @@ final class AppCoordinator: NSObject, ObservableObject {
     func openQuickArchive(_ record: DownloadRecord, onOpened: (() -> Void)? = nil, onFailure: ((String) -> Void)? = nil) {
         guard let current = store.downloadList.record(id: record.id), current.status == .completed else {
             let message = "下载记录已变更，请重新选择已完成的任务。"
-            if let onFailure { onFailure(message) } else { showNotice(message) }
+            (onFailure ?? showFileError)(message)
             return
         }
         if NSWorkspace.shared.urlForApplication(toOpen: current.destinationURL) == nil {
             DownloadFileOpener.chooseApplication(for: current, message: "未找到此格式的默认应用，请选择用于解压的应用。") { [weak self] error in
                 if let error {
-                    if let onFailure { onFailure(error) } else { self?.showNotice(error) }
+                    if let onFailure { onFailure(error) } else { self?.showFileError(error) }
                 } else { onOpened?() }
             }
             return
@@ -639,8 +644,8 @@ final class AppCoordinator: NSObject, ObservableObject {
             // choosing an app does not change the system file association.
             DownloadFileOpener.chooseApplication(for: current, message: message) { [weak self] selectionError in
                 guard let selectionError else { onOpened?(); return }
-                let text = "\(message)\n\(selectionError)"
-                if let onFailure { onFailure(text) } else { self?.showNotice(text) }
+                let text = message == selectionError ? message : "\(message)\n\(selectionError)"
+                if let onFailure { onFailure(text) } else { self?.showFileError(text) }
             }
         }
     }

@@ -60,14 +60,7 @@ struct CategoryView: View {
                 state.usePath = true
             }
         }
-        .alert("操作失败", isPresented: Binding(
-            get: { store.errorMessage != nil || state.errorMessage != nil },
-            set: { if !$0 { store.errorMessage = nil; state.errorMessage = nil } }
-        )) {
-            Button("确定", role: .cancel) {}
-        } message: {
-            Text(store.errorMessage ?? state.errorMessage ?? "未知错误")
-        }
+        .nativeMessageSheet("无法更新分类", message: $state.errorMessage)
         .navigationBarBackButtonHidden(true)
         .toolbar {
             ToolbarItem(placement: .navigation) {
@@ -253,12 +246,6 @@ struct CategoryView: View {
 
     private var actionBar: some View {
         NativePageActionBar {
-            if let error = state.errorMessage {
-                Label(error, systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption)
-                    .foregroundStyle(.red)
-                    .lineLimit(2)
-            }
             Spacer()
             Button("保存") {
                 save()

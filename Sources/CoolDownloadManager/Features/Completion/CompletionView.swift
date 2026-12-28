@@ -8,6 +8,7 @@ struct CompletionView: View {
     @ObservedObject var coordinator: AppCoordinator
     let onClose: () -> Void
     @State private var openError: String?
+    @State private var errorTitle = "无法打开文件"
 
     private var currentRecord: DownloadRecord {
         store.record(id: record.id) ?? record
@@ -35,9 +36,7 @@ struct CompletionView: View {
             }
             actionBar
         }
-        .alert("无法打开文件", isPresented: Binding(
-            get: { openError != nil }, set: { if !$0 { openError = nil } }
-        )) { Button("确定", role: .cancel) {} } message: { Text(openError ?? "") }
+        .nativeMessageSheet(errorTitle, subtitle: currentRecord.name, message: $openError)
         .frame(minWidth: 640, maxWidth: .infinity, minHeight: 360, maxHeight: .infinity)
     }
 
@@ -74,37 +73,40 @@ struct CompletionView: View {
                 if FileQuickActionKind.detect(currentRecord) == .font {
                     Button("使用字体册打开", systemImage: "textformat") {
                         let application = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.FontBook")
-                        DownloadFileOpener.openURL(currentRecord.destinationURL, application: application) { message in
-                            if let message { openError = message } else { onClose() }
-                        }
+                        DownloadFileOpener.openURL(currentRecord.destinationURL, application: application, completion: didOpen)
                     }
                 }
                 Button("打开文件", systemImage: "arrow.up.right.square") {
-                    DownloadFileOpener.open(currentRecord) { message in
-                        if let message { openError = message } else { onClose() }
-                    }
+                    DownloadFileOpener.open(currentRecord, completion: didOpen)
                 }
                 Button("显示位置", systemImage: "folder") {
                     coordinator.revealFile(currentRecord)
                     onClose()
                 }
-                OpenWithMenu(record: currentRecord, coordinator: coordinator, onFailure: { openError = $0 }, onOpened: onClose)
+                OpenWithMenu(record: currentRecord, coordinator: coordinator, onFailure: { didOpen($0) }, onOpened: onClose)
             }
             .disabled(currentRecord.status != .completed)
 
-            if FileQuickActionKind.detect(currentRecord) != nil {
-                FileQuickActionButton(record: currentRecord, coordinator: coordinator, onOpened: onClose, onFailure: { openError = $0 })
-                    .buttonStyle(.borderedProminent)
+            if let kind = FileQuickActionKind.detect(currentRecord) {
+                FileQuickActionButton(record: currentRecord, coordinator: coordinator, onOpened: onClose) { message in
+                    errorTitle = kind == .archive ? "无法打开压缩包" : "无法开始安装"
+                    openError = message
+                }
+                .buttonStyle(.borderedProminent)
             } else {
                 Button("打开文件", systemImage: "arrow.up.right.square") {
-                    DownloadFileOpener.open(currentRecord) { message in
-                        if let message { openError = message } else { onClose() }
-                    }
+                    DownloadFileOpener.open(currentRecord, completion: didOpen)
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(currentRecord.status != .completed)
             }
         }
+    }
+
+    private func didOpen(_ message: String?) {
+        guard let message else { onClose(); return }
+        errorTitle = "无法打开文件"
+        openError = message
     }
 
     private var fileIcon: some View {

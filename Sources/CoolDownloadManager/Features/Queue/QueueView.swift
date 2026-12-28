@@ -49,14 +49,6 @@ struct QueueView: View {
         .onChange(of: state.selectedQueueID) {
             state.refreshDraft(from: selectedModel)
         }
-        .alert("操作失败", isPresented: Binding(
-            get: { store.errorMessage != nil },
-            set: { if !$0 { store.errorMessage = nil } }
-        )) {
-            Button("确定", role: .cancel) {}
-        } message: {
-            Text(store.errorMessage ?? "未知错误")
-        }
         .navigationBarBackButtonHidden(true)
         .toolbar {
             ToolbarItem(placement: .navigation) {

@@ -21,13 +21,13 @@ struct FileQuickActionButton: View {
     var body: some View {
         if let kind = FileQuickActionKind.detect(record) {
             if let session = actions.session(for: record) {
-                FileQuickSessionButton(record: record, session: session, coordinator: coordinator)
+                FileQuickSessionButton(record: record, session: session, coordinator: coordinator, onFailure: onFailure)
             } else {
                 Button(kind.title, systemImage: kind.symbol) {
                     if kind == .archive {
                         coordinator.openQuickArchive(record, onOpened: onOpened, onFailure: onFailure)
                     } else {
-                        coordinator.startFileQuickAction(record)
+                        coordinator.startFileQuickAction(record, onFailure: onFailure)
                     }
                 }
             }
@@ -39,12 +39,13 @@ private struct FileQuickSessionButton: View {
     let record: DownloadRecord
     @ObservedObject var session: FileQuickActionSession
     @ObservedObject var coordinator: AppCoordinator
+    let onFailure: ((String) -> Void)?
 
     var body: some View {
         Button(title, systemImage: symbol) {
             switch session.primaryAction {
             case .progress, .result: coordinator.showFileQuickAction(session, for: record)
-            case .install, .retry: coordinator.startFileQuickAction(record)
+            case .install, .retry: coordinator.startFileQuickAction(record, onFailure: onFailure)
             }
         }
     }
@@ -73,7 +74,8 @@ struct FileQuickActionView: View {
     @ObservedObject var session: FileQuickActionSession
     @ObservedObject var coordinator: AppCoordinator
     let onClose: () -> Void
-    @State private var openError: String?
+    @State private var errorMessage: String?
+    @State private var failedToOpenResult = false
     @State private var isOpening = false
 
     private var openTitle: String {
@@ -88,17 +90,21 @@ struct FileQuickActionView: View {
             Divider()
             NativePageContent(maxWidth: NativePageLayout.compactContentWidth) {
                 VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 12) {
-                        if session.isRunning, session.prompt == nil { ProgressView().controlSize(.small) }
-                        Text(session.message).font(.headline)
-                    }
-                    .accessibilityElement(children: .combine)
-                    if let prompt = session.prompt { promptContent(prompt) }
                     if let error = session.error {
-                        Label("未能完成安装", systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(.orange)
+                        Label {
+                            Text(session.message).font(.headline)
+                        } icon: {
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        }
                         Text(error).textSelection(.enabled)
+                    } else {
+                        HStack(spacing: 12) {
+                            if session.isRunning, session.prompt == nil { ProgressView().controlSize(.small) }
+                            Text(session.message).font(.headline)
+                        }
+                        .accessibilityElement(children: .combine)
                     }
+                    if let prompt = session.prompt { promptContent(prompt) }
                     if let result = session.result {
                         Text(result.destination.path).foregroundStyle(.secondary).textSelection(.enabled)
                         ForEach(Array(result.warnings.enumerated()), id: \.offset) { _, warning in
@@ -109,55 +115,79 @@ struct FileQuickActionView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            NativePageActionBar {
-                if session.kind == .diskImage, !session.isRunning {
-                    Button("打开镜像", systemImage: "externaldrive") { coordinator.openFile(record) }
-                    if session.result != nil {
-                        Button("安装其他应用…") {
-                            coordinator.startFileQuickAction(record)
-                        }
-                        .disabled(isOpening)
+            actionBar
+        }
+        .frame(minWidth: 640, minHeight: 360)
+        .nativeMessageSheet(
+            failedToOpenResult ? (session.kind == .font ? "无法查看字体" : "无法打开应用") : "操作未完成",
+            subtitle: failedToOpenResult ? session.result?.destination.lastPathComponent : record.name,
+            message: $errorMessage,
+            reopen: failedToOpenResult ? { openResult() } : nil
+        )
+    }
+
+    private var actionBar: some View {
+        NativePageActionBar {
+            if session.kind == .diskImage, !session.isRunning {
+                Button("打开镜像", systemImage: "externaldrive") {
+                    DownloadFileOpener.open(record) { message in
+                        if let message { showSourceError(message) }
                     }
                 }
-                if !session.isRunning, session.result == nil {
-                    Button("重试", systemImage: "arrow.clockwise") {
-                        coordinator.startFileQuickAction(record)
+                .disabled(isOpening)
+                if session.result != nil {
+                    Button("安装其他应用…") {
+                        coordinator.startFileQuickAction(record, onFailure: showSourceError)
                     }
+                    .disabled(isOpening)
                 }
-                Spacer()
-                if session.isRunning {
-                    Button(session.isCancelling ? "正在取消…" : "取消安装", role: .cancel) { session.cancel() }
-                        .disabled(!session.canCancel)
-                        .keyboardShortcut(.cancelAction)
-                    Button("隐藏窗口", action: onClose)
-                } else {
-                    Button("关闭", action: onClose).keyboardShortcut(.cancelAction)
+            }
+            if !session.isRunning, session.result == nil {
+                Button("重试", systemImage: "arrow.clockwise") {
+                    coordinator.startFileQuickAction(record, onFailure: showSourceError)
                 }
-                if case .replace = session.prompt {
-                    Button("替换", role: .destructive) { session.answer(.replace) }
-                        .buttonStyle(.borderedProminent)
-                }
-                if let result = session.result {
-                    Button(openTitle, systemImage: "arrow.up.right.square") {
-                        guard !isOpening else { return }
-                        isOpening = true
-                        let application = session.kind == .font
-                            ? NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.FontBook") : nil
-                        DownloadFileOpener.openURL(result.destination, application: application) { message in
-                            isOpening = false
-                            if let message { openError = message } else { onClose() }
-                        }
-                    }
+            }
+            Spacer()
+            if session.isRunning {
+                Button(session.isCancelling ? "正在取消…" : "取消安装", role: .cancel) { session.cancel() }
+                    .disabled(!session.canCancel)
+                    .keyboardShortcut(.cancelAction)
+                Button("隐藏窗口", action: onClose)
+            } else {
+                Button("关闭", action: onClose).keyboardShortcut(.cancelAction)
+            }
+            if case .replace = session.prompt {
+                Button("替换", role: .destructive) { session.answer(.replace) }
+                    .buttonStyle(.borderedProminent)
+            }
+            if session.result != nil {
+                Button(openTitle, systemImage: "arrow.up.right.square") { openResult() }
                     .buttonStyle(.borderedProminent)
                     .disabled(isOpening)
                     .help("打开成功后自动关闭此窗口")
-                }
             }
         }
-        .frame(minWidth: 640, minHeight: 360)
-        .alert("无法打开", isPresented: Binding(get: { openError != nil }, set: { if !$0 { openError = nil } })) {
-            Button("确定", role: .cancel) {}
-        } message: { Text(openError ?? "") }
+    }
+
+    private func showSourceError(_ message: String) {
+        failedToOpenResult = false
+        errorMessage = message
+    }
+
+    private func openResult() {
+        guard !isOpening, let result = session.result else { return }
+        isOpening = true
+        let application = session.kind == .font
+            ? NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.FontBook") : nil
+        DownloadFileOpener.openURL(result.destination, application: application) { message in
+            isOpening = false
+            if let message {
+                failedToOpenResult = true
+                errorMessage = message
+            } else {
+                onClose()
+            }
+        }
     }
 
     @ViewBuilder

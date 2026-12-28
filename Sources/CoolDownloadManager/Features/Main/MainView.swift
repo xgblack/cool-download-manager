@@ -50,30 +50,11 @@ struct MainView: View {
         .sheet(item: $coordinator.mainSheet) { sheet in
             sheetView(sheet)
         }
-        .alert("操作失败", isPresented: Binding(
-            get: { store.errorMessage != nil || store.downloadList.errorMessage != nil },
-            set: { if !$0 { store.errorMessage = nil; store.downloadList.errorMessage = nil } }
-        )) {
-            Button("确定", role: .cancel) {}
-        } message: {
-            Text(store.errorMessage ?? store.downloadList.errorMessage ?? "未知错误")
-        }
-        .alert("提示", isPresented: Binding(
-            get: { coordinator.noticeMessage != nil },
-            set: { if !$0 { coordinator.noticeMessage = nil } }
-        )) {
-            Button("确定", role: .cancel) {}
-        } message: {
-            Text(coordinator.noticeMessage ?? "")
-        }
-        .alert("提示", isPresented: Binding(
-            get: { store.noticeMessage != nil },
-            set: { if !$0 { store.noticeMessage = nil } }
-        )) {
-            Button("确定", role: .cancel) {}
-        } message: {
-            Text(store.noticeMessage ?? "")
-        }
+        .nativeMessageSheet(
+            hasError ? "操作失败" : "提示",
+            message: mainMessage,
+            isNotice: !hasError
+        )
         .confirmationDialog(
             "删除选中的下载？",
             isPresented: $viewState.isShowingRemoveConfirmation,
@@ -123,6 +104,20 @@ struct MainView: View {
         }
         .appTheme(store.settings.theme)
         .environment(\.dynamicTypeSize, dynamicTypeSize)
+    }
+
+    private var hasError: Bool {
+        store.errorMessage != nil || downloadList.errorMessage != nil
+    }
+
+    // Queue and category editors share the main window. Present each store error
+    // once and leave any pending notice alone until the active sheet is dismissed.
+    private var mainMessage: Binding<String?> {
+        guard coordinator.mainSheet == nil else { return .constant(nil) }
+        if store.errorMessage != nil { return $store.errorMessage }
+        if downloadList.errorMessage != nil { return $downloadList.errorMessage }
+        if coordinator.noticeMessage != nil { return $coordinator.noticeMessage }
+        return $store.noticeMessage
     }
 
     private var showsToolbarTitle: Bool {

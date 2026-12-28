@@ -91,14 +91,7 @@ struct SettingsView: View {
                 viewState.model.defaultDownloadFolder = url.path
             }
         }
-        .alert("设置保存失败", isPresented: Binding(
-            get: { viewState.errorMessage != nil },
-            set: { if !$0 { viewState.errorMessage = nil } }
-        )) {
-            Button("确定", role: .cancel) {}
-        } message: {
-            Text(viewState.errorMessage ?? "")
-        }
+        .nativeMessageSheet("设置保存失败", message: $viewState.errorMessage)
         .onChange(of: updates.settings) { _, updated in
             viewState.mergeUpdateSettings(updated)
         }
