@@ -21,7 +21,7 @@ struct FileQuickActionButton: View {
     var body: some View {
         if let kind = FileQuickActionKind.detect(record) {
             if let session = actions.session(for: record) {
-                FileQuickSessionButton(session: session, coordinator: coordinator)
+                FileQuickSessionButton(record: record, session: session, coordinator: coordinator)
             } else {
                 Button(kind.title, systemImage: kind.symbol) {
                     if kind == .archive {
@@ -36,14 +36,15 @@ struct FileQuickActionButton: View {
 }
 
 private struct FileQuickSessionButton: View {
+    let record: DownloadRecord
     @ObservedObject var session: FileQuickActionSession
     @ObservedObject var coordinator: AppCoordinator
 
     var body: some View {
         Button(title, systemImage: symbol) {
             switch session.primaryAction {
-            case .progress, .result: coordinator.fileActions.present(session)
-            case .install, .retry: coordinator.startFileQuickAction(session.record)
+            case .progress, .result: coordinator.showFileQuickAction(session, for: record)
+            case .install, .retry: coordinator.startFileQuickAction(record)
             }
         }
     }
@@ -68,18 +69,25 @@ private struct FileQuickSessionButton: View {
 }
 
 struct FileQuickActionView: View {
+    let record: DownloadRecord
     @ObservedObject var session: FileQuickActionSession
     @ObservedObject var coordinator: AppCoordinator
     let onClose: () -> Void
     @State private var openError: String?
+    @State private var isOpening = false
+
+    private var openTitle: String {
+        if isOpening { return "正在打开…" }
+        return session.kind == .font ? "查看字体" : "打开应用"
+    }
 
     var body: some View {
         VStack(spacing: 0) {
-            NativePageHeader(title: session.kind == .font ? "字体安装" : "应用安装", subtitle: session.record.name,
+            NativePageHeader(title: session.kind == .font ? "字体安装" : "应用安装", subtitle: record.name,
                 systemImage: session.kind.symbol) {}
             Divider()
             NativePageContent(maxWidth: NativePageLayout.compactContentWidth) {
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 12) {
                         if session.isRunning, session.prompt == nil { ProgressView().controlSize(.small) }
                         Text(session.message).font(.headline)
@@ -103,18 +111,17 @@ struct FileQuickActionView: View {
             }
             NativePageActionBar {
                 if session.kind == .diskImage, !session.isRunning {
-                    Button("打开镜像", systemImage: "externaldrive") { coordinator.openFile(session.record) }
+                    Button("打开镜像", systemImage: "externaldrive") { coordinator.openFile(record) }
                     if session.result != nil {
                         Button("安装其他应用…") {
-                            coordinator.startFileQuickAction(session.record)
-                            onClose()
+                            coordinator.startFileQuickAction(record)
                         }
+                        .disabled(isOpening)
                     }
                 }
                 if !session.isRunning, session.result == nil {
                     Button("重试", systemImage: "arrow.clockwise") {
-                        coordinator.startFileQuickAction(session.record)
-                        onClose()
+                        coordinator.startFileQuickAction(record)
                     }
                 }
                 Spacer()
@@ -131,16 +138,23 @@ struct FileQuickActionView: View {
                         .buttonStyle(.borderedProminent)
                 }
                 if let result = session.result {
-                    Button(session.kind == .font ? "查看字体" : "打开应用", systemImage: "arrow.up.right.square") {
+                    Button(openTitle, systemImage: "arrow.up.right.square") {
+                        guard !isOpening else { return }
+                        isOpening = true
                         let application = session.kind == .font
                             ? NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.FontBook") : nil
-                        DownloadFileOpener.openURL(result.destination, application: application) { message in openError = message }
+                        DownloadFileOpener.openURL(result.destination, application: application) { message in
+                            isOpening = false
+                            if let message { openError = message } else { onClose() }
+                        }
                     }
                     .buttonStyle(.borderedProminent)
+                    .disabled(isOpening)
+                    .help("打开成功后自动关闭此窗口")
                 }
             }
         }
-        .frame(minWidth: 640, minHeight: 380)
+        .frame(minWidth: 640, minHeight: 360)
         .alert("无法打开", isPresented: Binding(get: { openError != nil }, set: { if !$0 { openError = nil } })) {
             Button("确定", role: .cancel) {}
         } message: { Text(openError ?? "") }
@@ -159,9 +173,9 @@ struct FileQuickActionView: View {
         case .replace(let destination, let current, let incoming):
             Text("安装位置已存在同名文件。确认后将替换现有版本。")
             NativeSettingsGroup(title: "替换信息") {
-                NativeSettingsRow(title: "现有版本") { Text(current).multilineTextAlignment(.trailing) }
-                NativeSettingsRow(title: "安装版本") { Text(incoming).multilineTextAlignment(.trailing) }
-                NativeSettingsRow(title: "安装位置", showsDivider: false) {
+                NativeSettingsRow(title: "现有版本", minimumHeight: 40) { Text(current).multilineTextAlignment(.trailing) }
+                NativeSettingsRow(title: "安装版本", minimumHeight: 40) { Text(incoming).multilineTextAlignment(.trailing) }
+                NativeSettingsRow(title: "安装位置", showsDivider: false, minimumHeight: 40) {
                     Text(destination.path).lineLimit(3).truncationMode(.middle).textSelection(.enabled)
                 }
             }

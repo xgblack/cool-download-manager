@@ -52,6 +52,10 @@ final class LiquidGlassPanelViewController: NSViewController {
         super.init(nibName: nil, bundle: nil)
     }
 
+    func replaceContent<Content: View>(_ content: Content) {
+        hostingController.rootView = AnyView(content)
+    }
+
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")

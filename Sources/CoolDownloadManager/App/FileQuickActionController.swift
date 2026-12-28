@@ -125,7 +125,6 @@ final class FileQuickActionController: ObservableObject {
     typealias AuthorizeApplication = @Sendable (AuthorizedApplicationInstall) async throws -> FileInstallResult
     @Published private var sessions: [String: FileQuickActionSession] = [:]
     private var targetOwners: [String: UUID] = [:]
-    var onPresent: ((FileQuickActionSession) -> Void)?
     var onPrompt: ((FileQuickActionSession) -> Void)?
     let applicationsDirectory: URL
     let userApplicationsDirectory: URL
@@ -158,7 +157,7 @@ final class FileQuickActionController: ObservableObject {
     @discardableResult
     func start(_ record: DownloadRecord) -> FileQuickActionSession? {
         let key = FileActionPath.canonical(record.destinationURL).path
-        if let existing = sessions[key], existing.isRunning { onPresent?(existing); return existing }
+        if let existing = sessions[key], existing.isRunning { return existing }
         guard let kind = FileQuickActionKind.detect(record), kind != .archive else { return nil }
         let session = FileQuickActionSession(record: record, kind: kind)
         session.onPrompt = { [weak self] in self?.onPrompt?($0) }
@@ -167,12 +166,9 @@ final class FileQuickActionController: ObservableObject {
         if sessions.count > 128 {
             sessions = sessions.filter { $0.key == key || $0.value.isRunning }
         }
-        onPresent?(session)
         session.task = Task { [weak self] in await self?.execute(session) }
         return session
     }
-
-    func present(_ session: FileQuickActionSession) { onPresent?(session) }
 
     func prepareForTermination() async {
         let active = sessions.values.filter(\.isRunning)

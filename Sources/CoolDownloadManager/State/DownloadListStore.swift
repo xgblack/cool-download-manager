@@ -560,7 +560,8 @@ final class DownloadListStore: ObservableObject {
         activeConnectionCounts = nextCounts
     }
 
-    func acknowledgeCompletion() {
+    func acknowledgeCompletion(for id: DownloadID) {
+        guard completedID == id else { return }
         completedID = nil
     }
 

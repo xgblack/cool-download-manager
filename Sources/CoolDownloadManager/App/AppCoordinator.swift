@@ -40,22 +40,6 @@ private final class BrowserConfirmationSession {
     }
 }
 
-/// Keep the native traffic lights optically consistent across every window
-/// that uses the shared Liquid Glass chrome.
-@MainActor
-private func normalizeWindowControls(in window: NSWindow) {
-    let controlSize = CGSize(width: 14, height: 14)
-    for type in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-        guard let button = window.standardWindowButton(type) else { continue }
-        let frame = button.frame
-        let origin = NSPoint(
-            x: frame.midX - controlSize.width / 2,
-            y: frame.midY - controlSize.height / 2
-        )
-        button.frame = NSRect(origin: origin, size: controlSize)
-    }
-}
-
 @MainActor
 final class AppCoordinator: NSObject, ObservableObject {
     @Published private(set) var mainPath: [MainDestination] = []
@@ -81,15 +65,12 @@ final class AppCoordinator: NSObject, ObservableObject {
     private var browserRequests = BrowserDownloadRequestQueue()
     private var browserConfirmationSession: BrowserConfirmationSession?
     let updates = AppUpdateController()
-    let fileActions = FileQuickActionController()
+    let fileActions: FileQuickActionController
 
-    init(store: AppStore) {
+    init(store: AppStore, fileActions: FileQuickActionController = FileQuickActionController()) {
         self.store = store
+        self.fileActions = fileActions
         super.init()
-        fileActions.onPresent = { [weak self] session in
-            guard let self else { return }
-            utilityPanels.showFileAction(session, coordinator: self)
-        }
         updates.onNotice = { [weak self] message in self?.showNotice(message) }
         updates.prepareForRelaunch = { [weak store] build in
             guard let store else { throw UpdateRoutingError.invalidResponse }
@@ -124,7 +105,7 @@ final class AppCoordinator: NSObject, ObservableObject {
         let shouldShow = record.taskSettings?.showCompletionDialog
             ?? store.settings.showDownloadCompletionDialog
         guard shouldShow else {
-            store.downloadList.acknowledgeCompletion()
+            store.downloadList.acknowledgeCompletion(for: record.id)
             return
         }
         showCompletionPanel(
@@ -181,7 +162,6 @@ final class AppCoordinator: NSObject, ObservableObject {
         }
         // Keep navigation and list controls at the standard size in both title bar modes.
         window.toolbarStyle = .unified
-        normalizeWindowControls(in: window)
     }
 
     func applyTheme(_ rawValue: String, to window: NSWindow?) {
@@ -593,7 +573,11 @@ final class AppCoordinator: NSObject, ObservableObject {
     }
 
     func showCompletionPanel(for record: DownloadRecord, focus: Bool) {
-        utilityPanels.showCompletion(record: record, store: store.downloadList, coordinator: self, focus: focus)
+        utilityPanels.showResult(for: record, session: nil, coordinator: self, focus: focus)
+    }
+
+    func showFileQuickAction(_ session: FileQuickActionSession, for record: DownloadRecord) {
+        utilityPanels.showResult(for: record, session: session, coordinator: self, focus: true)
     }
 
     func showNotice(_ message: String) {
@@ -628,10 +612,11 @@ final class AppCoordinator: NSObject, ObservableObject {
             showNotice("下载记录已变更，请重新选择已完成的任务。")
             return
         }
-        guard fileActions.start(current) != nil else {
+        guard let session = fileActions.start(current) else {
             showNotice("文件已被移动、删除，或不支持快速安装。")
             return
         }
+        showFileQuickAction(session, for: current)
     }
 
     func openQuickArchive(_ record: DownloadRecord, onOpened: (() -> Void)? = nil, onFailure: ((String) -> Void)? = nil) {
@@ -782,10 +767,15 @@ struct BrowserDownloadRequestQueue: Equatable {
 
 @MainActor
 private final class UtilityPanelController: NSObject, NSWindowDelegate {
+    private struct ResultPanel {
+        let window: NSPanel
+        let presentationID: UUID
+        let session: FileQuickActionSession?
+        let close: () -> Void
+    }
+
     private var progressPanels: [DownloadID: NSPanel] = [:]
-    private var completionPanels: [DownloadID: NSPanel] = [:]
-    private var fileActionPanels: [UUID: NSPanel] = [:]
-    private var completionCloses: [DownloadID: () -> Void] = [:]
+    private var resultPanels: [DownloadID: ResultPanel] = [:]
     private var browserConfirmationPanel: NSPanel?
     private var browserConfirmationState: BrowserDownloadConfirmationState?
     private var browserConfirmationClose: (() -> Void)?
@@ -813,7 +803,7 @@ private final class UtilityPanelController: NSObject, NSWindowDelegate {
             "com.cooldownloadmanager.progress.\(id)"
         )
         progressPanels[id] = panel
-        positionProgressPanel(panel, index: progressPanels.count - 1)
+        positionDownloadPanel(panel, index: progressPanels.count - 1)
         // Browser-triggered downloads may arrive while another app is active;
         // order the panel in front without forcing activation when focus is off.
         present(panel, focus: focus, orderFrontRegardless: true, centerIfNeeded: false)
@@ -823,7 +813,7 @@ private final class UtilityPanelController: NSObject, NSWindowDelegate {
         hideProgressPanel(for: id)
     }
 
-    private func positionProgressPanel(_ panel: NSPanel, index: Int) {
+    private func positionDownloadPanel(_ panel: NSPanel, index: Int) {
         panel.center()
         let offset = CGFloat(index % 5) * 28
         panel.setFrameOrigin(
@@ -834,66 +824,58 @@ private final class UtilityPanelController: NSObject, NSWindowDelegate {
         )
     }
 
-    func showCompletion(record: DownloadRecord, store: DownloadListStore, coordinator: AppCoordinator, focus: Bool) {
+    func showResult(for record: DownloadRecord, session: FileQuickActionSession?, coordinator: AppCoordinator, focus: Bool) {
         let id = record.id
-        hideCompletionPanel(for: id, store: nil)
-        let close: () -> Void = { [weak self, weak store] in
-            self?.hideCompletionPanel(for: id, store: store)
+        let store = coordinator.store.downloadList
+        let previous = resultPanels[id]
+
+        if let session {
+            // Duplicate records for the same file share an installation.
+            if let active = resultPanels.values.first(where: { $0.session === session }) {
+                if let previous, previous.session == nil { previous.close() }
+                present(active.window, focus: focus)
+                return
+            }
+            store.acknowledgeCompletion(for: id)
+        } else if let previous, previous.session?.isRunning == true {
+            // A new completion must not displace an unanswered installation prompt.
+            store.acknowledgeCompletion(for: id)
+            present(previous.window, focus: focus)
+            return
         }
-        let content = CompletionView(
-            record: record,
-            store: store,
-            coordinator: coordinator,
-            onClose: close
-        )
-        let panel = panel(
-            existing: nil,
-            title: "下载完成",
+
+        // A late open callback must not dismiss a retry or a reopened result.
+        let presentationID = UUID()
+        let isCompletion = session == nil
+        let close: () -> Void = { [weak self, weak store] in
+            guard let self, let current = resultPanels[id], current.presentationID == presentationID else { return }
+            resultPanels[id] = nil
+            if isCompletion { store?.acknowledgeCompletion(for: id) }
+            current.window.orderOut(nil)
+            current.window.contentViewController = nil
+        }
+        let content = Group {
+            if let session {
+                FileQuickActionView(record: record, session: session, coordinator: coordinator, onClose: close)
+            } else {
+                CompletionView(record: record, store: store, coordinator: coordinator, onClose: close)
+            }
+        }.id(presentationID)
+        let window = panel(
+            existing: previous?.window,
+            title: isCompletion ? "下载完成" : "文件安装",
             size: NSSize(width: 640, height: 360),
             floatsAboveNormalWindows: false,
             content: content
         )
-        panel.identifier = NSUserInterfaceItemIdentifier(
-            "com.cooldownloadmanager.completion.\(id)"
+        window.identifier = NSUserInterfaceItemIdentifier(
+            session.map { "com.cooldownloadmanager.file-action.\($0.id)" } ?? "com.cooldownloadmanager.completion.\(id)"
         )
-        completionPanels[id] = panel
-        completionCloses[id] = close
-        // Each completed task owns its own panel. Stagger newly created panels
-        // so two simultaneous completions remain visibly independent instead
-        // of appearing as one panel whose content was replaced.
-        positionCompletionPanel(panel, index: completionPanels.count - 1)
-        present(panel, focus: focus, orderFrontRegardless: true, centerIfNeeded: false)
-    }
-
-    private func positionCompletionPanel(_ panel: NSPanel, index: Int) {
-        panel.center()
-        let offset = CGFloat(index % 5) * 28
-        panel.setFrameOrigin(
-            NSPoint(
-                x: panel.frame.origin.x + offset,
-                y: panel.frame.origin.y - offset
-            )
-        )
-    }
-
-    func showFileAction(_ session: FileQuickActionSession, coordinator: AppCoordinator) {
-        if let existing = fileActionPanels[session.id] {
-            present(existing, focus: true)
-            return
+        resultPanels[id] = ResultPanel(window: window, presentationID: presentationID, session: session, close: close)
+        if previous == nil {
+            positionDownloadPanel(window, index: resultPanels.count - 1)
         }
-        let close = { [weak self] in self?.hideFileAction(session.id) }
-        let content = FileQuickActionView(session: session, coordinator: coordinator, onClose: { close() })
-        let window = panel(existing: nil, title: "文件安装", size: NSSize(width: 640, height: 420),
-            floatsAboveNormalWindows: false, content: content)
-        window.identifier = NSUserInterfaceItemIdentifier("com.cooldownloadmanager.file-action.\(session.id)")
-        fileActionPanels[session.id] = window
-        present(window, focus: true)
-    }
-
-    private func hideFileAction(_ id: UUID) {
-        guard let window = fileActionPanels.removeValue(forKey: id) else { return }
-        window.orderOut(nil)
-        window.contentViewController = nil
+        present(window, focus: focus, orderFrontRegardless: true, centerIfNeeded: false)
     }
 
     func showQRCodeShare(records: [DownloadRecord]) {
@@ -1010,11 +992,16 @@ private final class UtilityPanelController: NSObject, NSWindowDelegate {
         floatsAboveNormalWindows: Bool,
         content: Content
     ) -> NSPanel {
-        let panel = existing ?? UtilityPanel(
+        if let existing, let host = existing.contentViewController as? LiquidGlassPanelViewController {
+            existing.title = title
+            host.replaceContent(content)
+            return existing
+        }
+        let panel = UtilityPanel(
             contentRect: NSRect(origin: .zero, size: size),
-            // Keep the transparent title bar inside the glass surface so the
-            // traffic-light controls do not float above the panel boundary.
-            styleMask: [.titled, .closable, .resizable, .utilityWindow, .fullSizeContentView],
+            // AppKit draws smaller traffic lights for utilityWindow, even if
+            // their button frames are enlarged. Use the standard window style.
+            styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
@@ -1032,7 +1019,7 @@ private final class UtilityPanelController: NSObject, NSWindowDelegate {
         panel.isMovableByWindowBackground = true
         panel.minSize = size
         panel.setContentSize(size)
-        normalizeWindowControls(in: panel)
+        panel.toolbarStyle = .unified
         panel.contentViewController = LiquidGlassPanelViewController(rootView: content)
         return panel
     }
@@ -1062,14 +1049,6 @@ private final class UtilityPanelController: NSObject, NSWindowDelegate {
         panel.contentViewController = nil
     }
 
-    private func hideCompletionPanel(for id: DownloadID, store: DownloadListStore?) {
-        store?.acknowledgeCompletion()
-        completionCloses[id] = nil
-        guard let panel = completionPanels.removeValue(forKey: id) else { return }
-        panel.orderOut(nil)
-        panel.contentViewController = nil
-    }
-
     func closeBrowserConfirmation() {
         dismissBrowserConfirmationPanel()
     }
@@ -1091,8 +1070,8 @@ private final class UtilityPanelController: NSObject, NSWindowDelegate {
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         if sender === qrSharePanel { hideQRCodeShare(); return false }
         if sender === qrImportPanel { hideQRCodeImport(); return false }
-        if let id = fileActionPanels.first(where: { $0.value === sender })?.key {
-            hideFileAction(id)
+        if let result = resultPanels.values.first(where: { $0.window === sender }) {
+            result.close()
             return false
         }
         if sender.identifier?.rawValue == "com.cooldownloadmanager.browser-confirmation" {
@@ -1113,13 +1092,6 @@ private final class UtilityPanelController: NSObject, NSWindowDelegate {
         if let progressID = progressPanels.first(where: { $0.value === sender })?.key {
             progressPanels.removeValue(forKey: progressID)
             sender.contentViewController = nil
-        }
-        if let completionID = completionPanels.first(where: { $0.value === sender })?.key {
-            completionCloses[completionID]?()
-            // The close callback removes the panel from the dictionary. Keep
-            // this fallback for a callback that was already cleared.
-            completionPanels.removeValue(forKey: completionID)
-            completionCloses.removeValue(forKey: completionID)
         }
         sender.orderOut(nil)
         return false

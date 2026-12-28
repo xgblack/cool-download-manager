@@ -224,6 +224,56 @@ struct FileInstallationTests {
 @Suite("File quick actions")
 @MainActor
 struct FileQuickActionTests {
+    @Test("Installation replaces its completion in place, preserves other downloads and can be hidden and reopened")
+    func reusesCompletionWindow() async throws {
+        let app = NSApplication.shared
+        let fixture = try QuickActionFixture()
+        defer { fixture.recycle() }
+        let store = AppStore(dataRoot: fixture.root.appendingPathComponent("Data"), cacheRoot: fixture.root.appendingPathComponent("Cache"))
+        await store.shutdown()
+        let actions = FileQuickActionController(applicationsDirectory: fixture.system,
+            installApplication: { _, _, _, _ in throw FileActionFailure("Controlled failure") })
+        let coordinator = AppCoordinator(store: store, fileActions: actions)
+        let first = fixture.record()
+        let duplicate = fixture.record(id: 2)
+        let existing = Set(app.windows)
+        func panels() -> [NSWindow] {
+            app.windows.filter { !existing.contains($0) && $0.isVisible && $0.contentViewController is LiquidGlassPanelViewController }
+        }
+        defer { panels().forEach { $0.performClose(nil) } }
+
+        store.downloadList.apply([first])
+        let original = try #require(panels().first)
+        original.setContentSize(NSSize(width: 710, height: 460))
+        let frame = original.frame
+        store.downloadList.apply([first, duplicate])
+        let other = try #require(panels().first { $0 !== original })
+        coordinator.startFileQuickAction(first)
+        let session = try #require(actions.session(for: first))
+        #expect(panels().count == 2)
+        #expect(original.isVisible && original.frame == frame)
+        #expect(other.isVisible && store.downloadList.completedID == duplicate.id)
+
+        // Different records pointing to the same file share one running installation.
+        coordinator.startFileQuickAction(duplicate)
+        #expect(panels() == [original])
+        #expect(store.downloadList.completedID == nil)
+        await session.task?.value
+        #expect(session.primaryAction == .retry)
+
+        coordinator.startFileQuickAction(first)
+        let retry = try #require(actions.session(for: first))
+        #expect(retry !== session)
+        #expect(panels() == [original] && original.frame == frame)
+        original.performClose(nil)
+        #expect(panels().isEmpty && retry.isRunning && !retry.isCancelling)
+        coordinator.showFileQuickAction(retry, for: first)
+        coordinator.showFileQuickAction(retry, for: first)
+        await retry.task?.value
+        #expect(panels().count == 1)
+        #expect(retry.primaryAction == .retry)
+    }
+
     @Test("Recognition excludes unfinished downloads and fake app files")
     func recognizesCompletedFiles() throws {
         let fixture = try QuickActionFixture()
