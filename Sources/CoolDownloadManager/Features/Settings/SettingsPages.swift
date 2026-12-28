@@ -940,7 +940,6 @@ struct SettingsActionBar: View {
             .buttonStyle(.borderedProminent)
             .keyboardShortcut(.defaultAction)
             .disabled(isSaving)
-            .controlSize(.regular)
         }
     }
 }

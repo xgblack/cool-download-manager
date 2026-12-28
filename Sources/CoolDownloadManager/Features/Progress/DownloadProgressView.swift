@@ -439,7 +439,6 @@ struct DownloadProgressView: View {
             .keyboardShortcut(.cancelAction)
         }
         .disabled(viewState.isRemoving)
-        .controlSize(.large)
     }
 
     private func removeDownload(removePartialFiles: Bool) {

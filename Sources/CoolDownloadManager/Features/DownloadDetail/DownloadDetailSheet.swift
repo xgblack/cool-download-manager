@@ -56,8 +56,6 @@ struct DownloadDetailSheet: View {
                 GlassEffectContainer(spacing: 6) {
                     actionBar
                 }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 10)
             }
             .scrollEdgeEffectStyle(.soft, for: .bottom)
             .clipped()
@@ -449,7 +447,7 @@ struct DownloadDetailSheet: View {
     }
 
     private var actionBar: some View {
-        HStack(spacing: 10) {
+        NativePageActionRow {
             Button("分享二维码", systemImage: "qrcode") { coordinator.presentQRCodeShare(for: record) }
             if canShowProgress {
                 Button("显示下载进度", systemImage: "chart.bar.xaxis") {
@@ -528,7 +526,6 @@ struct DownloadDetailSheet: View {
                 .disabled(viewState.isSaving)
             }
         }
-        .controlSize(.large)
         .buttonBorderShape(.capsule)
         .buttonStyle(.glass)
         .disabled(viewState.isPatchingSource)

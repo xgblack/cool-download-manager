@@ -213,7 +213,6 @@ struct AddDownloadSheet: View {
                     .keyboardShortcut(.defaultAction)
                     .disabled(submission.isSubmitting || (!submission.tasksAdded && (urlText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || submission.previewValidationError != nil || (blockAddWhenLoading && submission.isLoadingPreview))))
             }
-            .controlSize(.large)
         }
         .modifier(DownloadPanelSurface())
         .interactiveDismissDisabled(submission.isSubmitting)

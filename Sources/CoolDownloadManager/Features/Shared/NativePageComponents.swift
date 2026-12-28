@@ -165,6 +165,33 @@ struct NativePageSurface<Content: View>: View {
     }
 }
 
+/// Floating and fixed actions share the same control metrics, but own their backgrounds separately.
+struct NativePageActionRow<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        HStack(spacing: 10) {
+            content()
+        }
+        .controlSize(.extraLarge)
+        .labelStyle(ActionLabelStyle())
+        .padding(.horizontal, 20)
+        .padding(.vertical, 10)
+    }
+
+    private struct ActionLabelStyle: LabelStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            HStack(spacing: 6) {
+                // Keep taller symbols like trash and arrow.clockwise from stretching the button.
+                configuration.icon
+                    .imageScale(.large)
+                    .frame(height: 16)
+                configuration.title
+            }
+        }
+    }
+}
+
 /// Fixed actions sit beside the scrolling content. Keep the background flat
 /// so spacers and status messages never become part of a glass surface.
 struct NativePageActionBar<Content: View>: View {
@@ -173,12 +200,8 @@ struct NativePageActionBar<Content: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             Divider()
-            HStack(spacing: 10) {
-                content()
-            }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity, minHeight: NativePageLayout.actionBarHeight)
+            NativePageActionRow(content: content)
+                .frame(maxWidth: .infinity, minHeight: NativePageLayout.actionBarHeight)
         }
         .background(DownloadVisualStyle.contentBackground)
     }
