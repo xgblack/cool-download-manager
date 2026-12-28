@@ -8,46 +8,24 @@ enum LiquidGlassMetrics {
     static let panelCornerRadius: CGFloat = 20
 }
 
-struct LiquidGlassActionSurface<Content: View>: View {
+struct LiquidGlassActionSurface<S: Shape>: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
-    @ViewBuilder let content: () -> Content
+    let shape: S
+    var isInteractive = true
 
-    init(@ViewBuilder content: @escaping () -> Content) {
-        self.content = content
-    }
-
-    var body: some View {
+    func body(content: Content) -> some View {
         if usesOpaqueFallback {
-            layout
+            content
                 .background(Color(nsColor: .windowBackgroundColor), in: shape)
                 .overlay {
                     shape.stroke(Color(nsColor: .separatorColor), lineWidth: 1)
                 }
         } else {
             GlassEffectContainer(spacing: 10) {
-                layout.glassEffect(
-                    actionGlass,
-                    in: shape
-                )
+                content.glassEffect(actionGlass, in: shape)
             }
         }
-    }
-
-    private var layout: some View {
-        HStack(spacing: 10) {
-            content()
-        }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity, minHeight: NativePageLayout.actionBarHeight)
-    }
-
-    private var shape: RoundedRectangle {
-        RoundedRectangle(
-            cornerRadius: LiquidGlassMetrics.actionCornerRadius,
-            style: .continuous
-        )
     }
 
     private var usesOpaqueFallback: Bool {
@@ -58,7 +36,7 @@ struct LiquidGlassActionSurface<Content: View>: View {
         // Keep the native glass untinted so the system remains responsible for
         // its appearance. The Appearance slider has no public numeric API.
         if #available(macOS 27.0, *) {
-            return .regular.interactive()
+            return .regular.interactive(isInteractive)
         }
         return .regular
     }

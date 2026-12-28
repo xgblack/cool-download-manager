@@ -177,9 +177,16 @@ struct NativePageActionBar<Content: View>: View {
     var body: some View {
         Group {
             if usesGlass {
-                LiquidGlassActionSurface {
+                HStack(spacing: 10) {
                     content()
                 }
+                .padding(.horizontal, 18)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, minHeight: NativePageLayout.actionBarHeight)
+                .modifier(LiquidGlassActionSurface(shape: RoundedRectangle(
+                    cornerRadius: LiquidGlassMetrics.actionCornerRadius,
+                    style: .continuous
+                )))
                 .padding(.horizontal, 12)
                 .padding(.vertical, 7)
             } else {

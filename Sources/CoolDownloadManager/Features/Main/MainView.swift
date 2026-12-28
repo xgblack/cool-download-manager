@@ -142,10 +142,7 @@ struct MainView: View {
             if !store.isReady {
                 startupState
             } else {
-                VStack(spacing: 0) {
-                    downloadTable
-                    footer
-                }
+                downloadTable
             }
         }
     }
@@ -383,6 +380,7 @@ struct MainView: View {
 
                 if store.downloadList.visibleDownloads.isEmpty {
                     emptyState
+                        .safeAreaBar(edge: .bottom, spacing: 0) { footer }
                 } else {
                     ScrollView(store.settings.showDownloadLocation ? [.horizontal, .vertical] : [.vertical]) {
                         LazyVStack(spacing: 0) {
@@ -437,8 +435,10 @@ struct MainView: View {
                     } action: { _, offset in
                         tableHorizontalOffset = offset
                     }
-                    // macOS scroll content can otherwise extend under window
-                    // chrome, even with a separate non-scrolling header.
+                    // Clip the combined area so rows pass under the footer
+                    // but never extend up through the fixed header.
+                    .safeAreaBar(edge: .bottom, spacing: 0) { footer }
+                    .scrollEdgeEffectStyle(.soft, for: .bottom)
                     .clipped()
                 }
             }
@@ -521,74 +521,64 @@ struct MainView: View {
     }
 
     private var footer: some View {
-        NativePageActionBar(usesGlass: true) {
-            if !hasFooterActions {
-                Spacer(minLength: 8)
-            }
-            Label(footerSummary, systemImage: "arrow.down.circle")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+        let active = downloadList.downloads.count {
+            $0.status == .preparing || $0.status == .downloading || $0.status == .retrying
+        }
+        let hasActions = downloadList.hasSelection || active > 0
+        let summary = footerSummary(active: active)
+        return HStack(spacing: 12) {
+            Label(summary, systemImage: "arrow.down.circle")
+                .font(.callout.weight(.medium).monospacedDigit())
                 .lineLimit(1)
-            Spacer(minLength: 16)
-            if store.downloadList.canStartSelection {
+                .layoutPriority(-1)
+                .help(summary)
+            if hasActions {
+                Divider().frame(height: 16)
+            }
+            if downloadList.canStartSelection {
                 Button {
-                    store.downloadList.startSelected()
+                    downloadList.startSelected()
                 } label: {
                     Label("继续", systemImage: "play.fill")
                 }
             }
-            if store.downloadList.canPauseSelection {
+            if downloadList.canPauseSelection {
                 Button {
-                    store.downloadList.pauseSelected()
+                    downloadList.pauseSelected()
                 } label: {
                     Label("暂停", systemImage: "pause.fill")
                 }
             }
-            if hasActiveDownloads {
+            if active > 0 {
                 Button {
-                    store.downloadList.stopAll()
+                    downloadList.stopAll()
                 } label: {
                     Label("停止全部", systemImage: "stop.fill")
                 }
             }
-            if store.downloadList.hasSelection {
+            if downloadList.hasSelection {
                 Button(role: .destructive) {
                     viewState.isShowingRemoveConfirmation = true
                 } label: {
                     Label("删除", systemImage: "trash")
                 }
             }
-            if !hasFooterActions {
-                Spacer(minLength: 8)
-            }
         }
         .buttonStyle(.borderless)
         .controlSize(.regular)
+        .padding(.horizontal, 16)
+        .frame(minHeight: 36)
+        .accessibilityElement(children: .contain)
+        .modifier(LiquidGlassActionSurface(shape: Capsule(), isInteractive: hasActions))
+        .padding(.horizontal, MainTableLayout.horizontalInset)
+        .padding(.vertical, 10)
     }
 
-    private var hasFooterActions: Bool {
-        store.downloadList.canStartSelection
-            || store.downloadList.canPauseSelection
-            || hasActiveDownloads
-            || store.downloadList.hasSelection
-    }
-
-    private var footerSummary: String {
-        let total = store.downloadList.downloads.count
-        let active = store.downloadList.downloads.filter {
-            $0.status == .preparing || $0.status == .downloading || $0.status == .retrying
-        }.count
-        if store.downloadList.selectedIDs.isEmpty {
-            return "\(total) 个任务 · \(active) 个进行中"
-        }
-        let summary = DownloadSelectionSummary(records: store.downloadList.selectedDownloads)
-        return "\(total) 个任务 · \(active) 个进行中 · \(summary.text(unit: store.settings.sizeUnit))"
-    }
-
-    private var hasActiveDownloads: Bool {
-        store.downloadList.downloads.contains {
-            $0.status == .downloading || $0.status == .preparing || $0.status == .retrying
-        }
+    private func footerSummary(active: Int) -> String {
+        let totals = "\(downloadList.downloads.count) 个任务 · \(active) 个进行中"
+        guard downloadList.hasSelection else { return totals }
+        let selection = DownloadSelectionSummary(records: downloadList.selectedDownloads)
+        return "\(totals) · \(selection.text(unit: store.settings.sizeUnit))"
     }
 
     private func resetAddForm() {

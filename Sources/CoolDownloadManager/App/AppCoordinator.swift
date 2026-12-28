@@ -178,13 +178,13 @@ final class AppCoordinator: NSObject, ObservableObject {
             window.styleMask.insert(.fullSizeContentView)
             window.titleVisibility = .hidden
             window.titlebarAppearsTransparent = true
-            window.toolbarStyle = .unifiedCompact
         } else {
             window.styleMask.remove(.fullSizeContentView)
             window.titleVisibility = .visible
             window.titlebarAppearsTransparent = false
-            window.toolbarStyle = .unified
         }
+        // Keep navigation and list controls at the standard size in both title bar modes.
+        window.toolbarStyle = .unified
         normalizeWindowControls(in: window)
     }
 
